@@ -32,6 +32,7 @@ from typing import (
 )
 
 import json
+import math
 
 
 def _append_few_shot_examples(
@@ -101,6 +102,8 @@ def _construct_default_output_json_schema(
         score_schema = {
             "type": "number",
             "description": description,
+            "minimum": 0.0,
+            "maximum": 1.0,
         }
     else:
         description = "A score that is true if criteria in the prompt are met, and false otherwise. If the prompt asks a yes/no question, true means yes and false means no. If the prompt says what true means, follow the prompt."
@@ -126,6 +129,28 @@ def _construct_default_output_json_schema(
         json_schema["required"] = ["score"]
 
     return (json_schema, description)
+
+
+def _validate_score(
+    score: Any,
+    *,
+    continuous: bool = False,
+    choices: Optional[list[float]] = None,
+) -> None:
+    if choices is not None:
+        if score not in choices:
+            raise ValueError(
+                f"Score {score} is not one of the allowed choices: {choices}"
+            )
+    elif continuous:
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            raise ValueError(
+                f"Expected continuous score to be a float between 0.0 and 1.0, got {score}"
+            )
+        if not (0.0 <= float(score) <= 1.0) or math.isnan(float(score)) or math.isinf(float(score)):
+            raise ValueError(
+                f"Continuous score {score} is out of bounds; must be between 0.0 and 1.0"
+            )
 
 
 def _stringify_prompt_param(param: Any) -> Any:
@@ -294,6 +319,7 @@ def _create_llm_as_judge_scorer(
             ]
             response = judge_with_structured_output.invoke(normalized_messages)  # type: ignore
             if schema is None:
+                _validate_score(response["score"], continuous=continuous, choices=choices)
                 if use_reasoning:
                     return (response["score"], response["reasoning"])  # type: ignore
                 return response["score"]  # type: ignore
@@ -346,6 +372,7 @@ def _create_llm_as_judge_scorer(
             response = invoke_llm(**params)  # type: ignore
             parsed = json.loads(response.choices[0].message.content)  # type: ignore
             if schema is None:
+                _validate_score(parsed["score"], continuous=continuous, choices=choices)
                 if use_reasoning:
                     return (parsed["score"], parsed["reasoning"])  # type: ignore
                 return parsed["score"]  # type: ignore
@@ -498,6 +525,7 @@ def _create_async_llm_as_judge_scorer(
             ]
             response = await judge_with_structured_output.ainvoke(normalized_messages)  # type: ignore
             if schema is None:
+                _validate_score(response["score"], continuous=continuous, choices=choices)
                 if use_reasoning:
                     return (response["score"], response["reasoning"])  # type: ignore
                 return response["score"]  # type: ignore
@@ -550,6 +578,7 @@ def _create_async_llm_as_judge_scorer(
             response = await ainvoke_llm(**params)  # type: ignore
             parsed = json.loads(response.choices[0].message.content)  # type: ignore
             if schema is None:
+                _validate_score(parsed["score"], continuous=continuous, choices=choices)
                 if use_reasoning:
                     return (parsed["score"], parsed["reasoning"])  # type: ignore
                 return parsed["score"]  # type: ignore

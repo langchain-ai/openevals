@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional, Union
 
 from langchain_core.decisions import BaseDecisionModel, Choice, Noul, Question, Score
 from langsmith import traceable
+from pydantic import BaseModel
 
 __all__ = [
     "Run",
@@ -155,6 +156,10 @@ class LLM(_Node):
             self._outputs = {feedback_key}
         elif isinstance(output_schema, dict):
             self._outputs = set(output_schema["properties"])
+        elif isinstance(output_schema, type) and issubclass(output_schema, BaseModel):
+            self._outputs = set(output_schema.model_fields) | set(
+                output_schema.model_computed_fields
+            )
         else:
             self._outputs = set(output_schema.__annotations__)
 

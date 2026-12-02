@@ -1,0 +1,44 @@
+js/langchain.config.js
+  s_7774105c36917e::t_03a2fb502cc459 27
+js/src/graph/graph.ts
+  s_7774105c36917e::t_7819bd1a523e3a 1-22,26-54,58-160,166-174
+  s_7774105c36917e::t_9c244a795cc2e6 23-25,55-57,161-165
+js/src/graph/ref.ts
+  s_7774105c36917e::t_d63d172e868f0b 73
+  s_7774105c36917e::t_998c034f7855ff 4
+  s_7774105c36917e::t_069161a7487072 76,78,80,82
+  s_7774105c36917e::t_89ca496a0bc101 1-3,5-72,74-75,77,79,81,83-88
+js/.gitignore
+  s_7774105c36917e::t_96a741d92bf8ec 13-16
+js/src/graph/tests/graph.test.ts
+  s_7774105c36917e::t_22903d486d3728 1-101,105-236
+  s_7774105c36917e::t_9c244a795cc2e6 102-104
+js/README.md
+  s_7774105c36917e::t_bb430b7db66509 158,2013-2057
+  s_7774105c36917e::t_2ea7be7ee7fe79 2058
+js/src/graph/nodes.ts
+  s_7774105c36917e::t_9c244a795cc2e6 204-206
+  s_7774105c36917e::t_6bd614a30935c3 1-203,207-233
+js/src/graph/index.ts
+  s_7774105c36917e::t_c814298d2bdbad 1-6,12-24
+  s_7774105c36917e::t_9c244a795cc2e6 7-11
+js/package.json
+  s_7774105c36917e::t_03a2fb502cc459 82-85,131-138
+  s_7774105c36917e::t_4c9779375933c6 139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7f5b19b58fad9ef910ad7a40194aceff9044f83d",
+  "prompts": {},
+  "sessions": {
+    "s_7774105c36917e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7de9c473-ee23-4854-8759-a458daeea218",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brendan Whiting <brendan.whiting@langchain.dev>"
+    }
+  }
+}

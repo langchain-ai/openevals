@@ -2,7 +2,13 @@ import { describe, expect, test } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { z } from "zod";
 
-import { Example, Graph, LLM, Run, node } from "../index.js";
+import {
+  createGraphEvaluator,
+  llmNode,
+  node,
+  ref,
+  runGraph,
+} from "../index.js";
 
 const run = {
   inputs: { question: "What is 2 + 2?" },
@@ -26,116 +32,119 @@ function fakeModel(result: Record<string, unknown>) {
   return { model: model as unknown as BaseChatModel, calls };
 }
 
-describe("Graph", () => {
-  test("runs code nodes in dependency order with context and node inputs", async () => {
+describe("runGraph", () => {
+  test("runs nodes in dependency order with context and node inputs", async () => {
     const answer = node(
-      { name: "answer", inputs: { answer: Run.outputs.answer } },
+      { name: "answer", inputs: { answer: ref.run.outputs.answer } },
       ({ answer }) => ({ text: String(answer).trim() })
     );
     const matches = node(
       {
         name: "matches",
-        inputs: { answer, reference: Example.outputs.answer },
+        inputs: { answer, reference: ref.example.outputs.answer },
       },
       ({ answer, reference }) => ({ score: answer.text === reference })
     );
-    const graph = new Graph([matches, answer]);
-    expect(graph.order.map((n) => n.name)).toEqual(["answer", "matches"]);
-
-    const results = await graph.run({ run, example });
+    const results = await runGraph([matches, answer], { run, example });
     expect(results.get(answer)).toEqual({ text: "4" });
     expect(results.get(matches)).toEqual({ score: true });
   });
 
-  test("reads nested paths into node outputs and array items", async () => {
+  test("reads nested paths, array items and the whole context", async () => {
     const facts = node({ name: "facts" }, () => ({ list: ["a", "b"] }));
     const first = node(
       {
         name: "first",
-        inputs: { fact: facts.outputs.list[0], step: Run.outputs.steps[0] },
+        inputs: {
+          fact: facts.outputs.list[0],
+          step: ref.run.outputs.steps[0],
+          ctx: ref,
+        },
       },
-      async ({ fact, step }) => ({ score: 1, comment: `${fact}/${step}` })
+      async ({ fact, step, ctx }) => ({
+        comment: `${fact}/${step}/${ctx.thread.length}`,
+      })
     );
-    const results = await new Graph([facts, first]).run({ run });
-    expect(results.get(first)).toEqual({ score: 1, comment: "a/add" });
+    const results = await runGraph([facts, first], { run, thread: [1, 2] });
+    expect(results.get(first)).toEqual({ comment: "a/add/2" });
   });
 
-  test("passes the whole context object when asked", async () => {
-    const seen = node({ name: "seen", inputs: { run: Run } }, ({ run }) => ({
-      score: run.outputs.answer === "4",
-    }));
-    const results = await new Graph([seen]).run({ run });
-    expect(results.get(seen)).toEqual({ score: true });
-  });
-
-  test("rejects a node that reads an unlisted node", () => {
+  test("rejects a node that reads a node not in the graph", async () => {
     const hidden = node({ name: "hidden" }, () => ({ x: 1 }));
     const reader = node(
       { name: "reader", inputs: { x: hidden.outputs.x } },
       ({ x }) => x
     );
-    expect(() => new Graph([reader])).toThrow(/not listed in the graph/);
+    await expect(runGraph([reader], {})).rejects.toThrow(/not in `nodes`/);
   });
 
-  test("rejects inputs that are not paths or nodes", () => {
-    const bad = node(
-      { name: "bad", inputs: { x: 3 as unknown as typeof Run } },
-      () => 1
-    );
-    expect(() => new Graph([bad])).toThrow(/must be a context path/);
-  });
-
-  test("rejects duplicate names and missing names", () => {
+  test("rejects duplicate and missing names", async () => {
     const a = node({ name: "same" }, () => 1);
     const b = node({ name: "same" }, () => 2);
-    expect(() => new Graph([a, b])).toThrow(/Two nodes are named "same"/);
+    await expect(runGraph([a, b], {})).rejects.toThrow(
+      /Two nodes are named "same"/
+    );
     expect(() => node({ name: "" }, () => 1)).toThrow(/non-empty `name`/);
   });
 
-  test("rejects reading an output an LLM node does not return", () => {
+  test("rejects reading an output an llmNode does not return", async () => {
     const { model } = fakeModel({ score: 1 });
-    const judge = new LLM({ name: "judge", model, prompt: "hi" });
+    const judge = llmNode({ name: "judge", model, prompt: "hi" });
     const reader = node(
+      // @ts-expect-error `reasoning` is not in the default output schema
       { name: "reader", inputs: { x: judge.outputs.reasoning } },
       ({ x }) => x
     );
-    expect(() => new Graph([judge, reader])).toThrow(
+    await expect(runGraph([judge, reader], {})).rejects.toThrow(
       /has no output "reasoning"/
     );
   });
 
-  test("detects cycles built by mutating inputs", () => {
+  test("detects cycles", async () => {
     const a = node({ name: "a" }, () => 1);
     const b = node({ name: "b", inputs: { a } }, () => 2);
     (a.inputs as Record<string, unknown>).b = b;
-    expect(() => new Graph([a, b])).toThrow(/cycle/);
+    await expect(runGraph([a, b], {})).rejects.toThrow(/cycle/);
   });
 
-  test("explains a path through a missing value", async () => {
+  test("names the path through a missing value and the failing node", async () => {
     const reader = node(
-      { name: "reader", inputs: { x: Example.outputs.answer } },
+      { name: "reader", inputs: { x: ref.example.outputs.answer } },
       ({ x }) => x
     );
-    await expect(new Graph([reader]).run({ run })).rejects.toThrow(
-      /Cannot read "outputs" of example, which is undefined/
+    await expect(runGraph([reader], { run })).rejects.toThrow(
+      /Cannot read "outputs" of ref.example, which is undefined/
+    );
+    const broken = node({ name: "broken" }, () => {
+      throw new Error("boom");
+    });
+    await expect(runGraph([broken], {})).rejects.toThrow(
+      /Node "broken" failed: boom/
+    );
+  });
+
+  test("explains a ref used as a value", () => {
+    expect(() => `${ref.run.outputs.answer}`).toThrow(
+      /ref.run.outputs.answer is a reference, not a value/
     );
   });
 });
 
-describe("LLM", () => {
+describe("llmNode", () => {
   test("fills the prompt from its inputs and defaults to a score schema", async () => {
     const { model, calls } = fakeModel({ score: 0.9 });
-    const correct = new LLM({
+    const correct = llmNode({
       name: "correct",
       model,
       prompt: [
         ["system", "You grade answers."],
         ["user", "Q: {{question}} A: {{answer}} Unknown: {{missing}}"],
       ],
-      inputs: { question: Run.inputs.question, answer: Run.outputs },
+      inputs: { question: ref.run.inputs.question, answer: ref.run.outputs },
     });
-    const results = await new Graph([correct]).run({ run });
-    expect(results.get(correct)).toEqual({ score: 0.9 });
+    const results = await runGraph([correct], { run });
+    const score: number = results.get(correct).score;
+    expect(score).toBe(0.9);
     expect(calls[0].messages).toEqual([
       { role: "system", content: "You grade answers." },
       {
@@ -152,85 +161,68 @@ describe("LLM", () => {
     });
   });
 
-  test("uses output schema keys as its outputs", () => {
-    const { model } = fakeModel({});
-    const json = new LLM({
-      name: "json",
+  test("infers outputs from a Zod schema", async () => {
+    const { model } = fakeModel({ grade: 2, why: "ok" });
+    const graded = llmNode({
+      name: "graded",
       model,
       prompt: "hi",
-      outputSchema: {
-        type: "object",
-        properties: { verdict: { type: "boolean" }, why: { type: "string" } },
-      },
+      outputSchema: z.object({ grade: z.number(), why: z.string() }),
     });
-    const zod = new LLM({
-      name: "zod",
-      model,
-      prompt: "hi",
-      outputSchema: z.object({ grade: z.number() }),
-    });
-    const custom = new LLM({
-      name: "custom",
-      model,
-      prompt: "hi",
-      feedbackKey: "helpful",
-    });
-    expect(json.outputKeys).toEqual(["verdict", "why"]);
-    expect(zod.outputKeys).toEqual(["grade"]);
-    expect(custom.outputKeys).toEqual(["helpful"]);
+    const half = node(
+      { name: "half", inputs: { grade: graded.outputs.grade } },
+      ({ grade }) => ({ score: grade / 2 })
+    );
+    const results = await runGraph([graded, half], {});
+    expect(results.get(half)).toEqual({ score: 1 });
   });
 });
 
-describe("asEvaluator", () => {
-  const { model } = fakeModel({ score: 0.5, comment: "close", extra: true });
-  const judge = new LLM({
+describe("createGraphEvaluator", () => {
+  const { model } = fakeModel({ score: 0.5, comment: "close" });
+  const judge = llmNode({
     name: "judge",
     model,
     prompt: "{{answer}}",
-    inputs: { answer: Run.outputs.answer },
-    outputSchema: {
-      type: "object",
-      properties: {
-        score: { type: "number" },
-        comment: { type: "string" },
-        extra: { type: "boolean" },
-      },
-    },
+    inputs: { answer: ref.run.outputs.answer },
+    outputSchema: z.object({ score: z.number(), comment: z.string() }),
   });
   const passed = node(
     { name: "passed", inputs: { score: judge.outputs.score } },
     ({ score }) => ({ passed: score > 0.4 })
   );
-  const bare = node({ name: "bare" }, () => 0.25);
   const many = node({ name: "many" }, () => ({ a: 1, b: 2 }));
-  const graph = new Graph([judge, passed, bare, many]);
+  const nodes = [judge, passed, many];
 
-  test("reports score and comment for (run, example)", async () => {
-    const evaluator = graph.asEvaluator(judge);
+  test("reports the entry's score and comment for a ctx", async () => {
+    const evaluator = createGraphEvaluator({ nodes, entry: judge });
     expect(evaluator.name).toBe("judge");
-    expect(await evaluator(run, example)).toEqual({
+    expect(await evaluator({ run, example })).toEqual({
       score: 0.5,
       comment: "close",
     });
   });
 
-  test("accepts LangSmith evaluate()'s single-object argument and a key", async () => {
-    const evaluator = graph.asEvaluator(passed, { key: "passed" });
+  test("uses the only output as the score and adds a key", async () => {
+    const evaluator = createGraphEvaluator({
+      nodes,
+      entry: passed,
+      key: "passed",
+    });
+    // LangSmith's evaluate() passes `{ ...run, run, example, ... }`.
     expect(await evaluator({ ...run, run, example })).toEqual({
       score: true,
       key: "passed",
     });
   });
 
-  test("uses a bare number or the only output as the score", async () => {
-    expect(await graph.asEvaluator(bare)(run)).toEqual({ score: 0.25 });
-  });
-
-  test("rejects ambiguous outputs and nodes outside the graph", async () => {
-    await expect(graph.asEvaluator(many)(run)).rejects.toThrow(
-      /return a `score`/
-    );
+  test("rejects outputs without a score and an entry outside the graph", async () => {
+    await expect(
+      createGraphEvaluator({ nodes, entry: many })({ run })
+    ).rejects.toThrow(/return `\{ score/);
     const outside = node({ name: "outside" }, () => 1);
-    expect(() => graph.asEvaluator(outside)).toThrow(/node in this graph/);
+    expect(() => createGraphEvaluator({ nodes, entry: outside })).toThrow(
+      /must be one of `nodes`/
+    );
   });
 });

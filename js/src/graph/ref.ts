@@ -3,9 +3,6 @@
 const REF = Symbol.for("openevals.graph.ref");
 const NODE: unique symbol = Symbol.for("openevals.graph.node");
 
-/** The names of the things a graph evaluates, as passed to `graph.run(...)`. */
-export type ContextName = "run" | "example" | "thread" | "trajectory";
-
 /** Marks a node so it can be told apart without `instanceof`. */
 export interface NodeBrand {
   readonly [NODE]: true;
@@ -13,8 +10,8 @@ export interface NodeBrand {
 }
 
 export type RefData = {
-  /** A context name like `"run"`, or the node whose outputs this reads. */
-  root: ContextName | NodeBrand;
+  /** The node whose outputs this reads, or `null` for the evaluator context. */
+  root: NodeBrand | null;
   path: string[];
 };
 
@@ -28,43 +25,52 @@ type RefFields<T> =
     : T extends readonly (infer Item)[]
       ? { readonly [index: number]: Ref<Item> }
       : T extends object
-        ? { readonly [K in keyof T]-?: Ref<NonNullable<T[K]>> }
+        ? { readonly [K in keyof T]-?: Ref<T[K]> }
         : unknown;
 
 /**
- * A path into the evaluated context (`Run.outputs.answer`) or into a node's
- * outputs (`facts.outputs.list`). Read a field to extend the path.
+ * A path into the evaluator context (`ref.run.outputs.answer`) or into a
+ * node's outputs (`facts.outputs.list`). Read a field to extend the path.
+ * A node receives the value at the path when it runs.
  */
-export type Ref<T = any> = { readonly [VALUE]?: T } & RefFields<T>;
+export type Ref<T = any> = { readonly [VALUE]: T } & RefFields<NonNullable<T>>;
 
 export function isRef(value: unknown): value is Ref {
-  return (
-    (typeof value === "object" || typeof value === "function") &&
-    value !== null &&
-    (value as any)[REF] !== undefined
-  );
+  return typeof value === "object" && value !== null && REF in value;
 }
 
 export function isNode(value: unknown): value is NodeBrand {
-  return (
-    typeof value === "object" && value !== null && (value as any)[NODE] === true
-  );
+  return typeof value === "object" && value !== null && NODE in value;
 }
 
 export function refData(ref: Ref): RefData {
   return (ref as any)[REF];
 }
 
+export function describeRef({ root, path }: RefData): string {
+  return [root ? `${root.name}.outputs` : "ref", ...path].join(".");
+}
+
 export function makeRef<T = any>(
-  root: RefData["root"],
+  root: NodeBrand | null,
   path: string[] = []
 ): Ref<T> {
   const data: RefData = { root, path };
   return new Proxy(Object.create(null), {
+    has: (_target, prop) => prop === REF,
     get(_target, prop) {
       if (prop === REF) return data;
-      // Symbols and `then` are read by runtimes (await, inspection), not by users.
-      if (typeof prop === "symbol" || prop === "then") return undefined;
+      if (prop === Symbol.toPrimitive || prop === "toJSON") {
+        // Catches `${ref.run.outputs.answer}` in a prompt or template literal.
+        return () => {
+          throw new Error(
+            `${describeRef(data)} is a reference, not a value. List it in a node's ` +
+              "`inputs` and read it from the node function's argument, or as " +
+              "{{key}} in an llmNode prompt."
+          );
+        };
+      }
+      if (typeof prop === "symbol") return undefined;
       return makeRef(root, [...path, prop]);
     },
   });
@@ -72,17 +78,9 @@ export function makeRef<T = any>(
 
 export { NODE as NODE_BRAND };
 
-/** The run being evaluated: its `inputs`, `outputs`, and other fields. */
-export const Run: Ref<any> = /* #__PURE__ */ makeRef("run");
-/** The dataset example, if any: its `inputs`, `outputs` (reference outputs) and `metadata`. */
-export const Example: Ref<any> = /* #__PURE__ */ makeRef("example");
-/** The thread being evaluated, for multi-turn evaluators. */
-export const Thread: Ref<any> = /* #__PURE__ */ makeRef("thread");
-/** The agent trajectory being evaluated. */
-export const Trajectory: Ref<any> = /* #__PURE__ */ makeRef("trajectory");
-
-export function describeRef(ref: Ref): string {
-  const { root, path } = refData(ref);
-  const head = isNode(root) ? `${root.name}.outputs` : root;
-  return [head, ...path].join(".");
-}
+/**
+ * The evaluator context: what LangSmith passes to `evaluate(ctx)`.
+ * `ref.run.outputs.answer`, `ref.example.outputs`, `ref.thread`,
+ * `ref.trajectory`, or `ref` itself for the whole context.
+ */
+export const ref: Ref<any> = /* #__PURE__ */ makeRef(null);

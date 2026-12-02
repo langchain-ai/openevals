@@ -79,6 +79,10 @@
     "code/e2b.js",
     "code/e2b.d.ts",
     "code/e2b.d.cts",
+    "graph.cjs",
+    "graph.js",
+    "graph.d.ts",
+    "graph.d.cts",
     "llm.cjs",
     "llm.js",
     "llm.d.ts",
@@ -123,6 +127,15 @@
       },
       "import": "./code/e2b.js",
       "require": "./code/e2b.cjs"
+    },
+    "./graph": {
+      "types": {
+        "import": "./graph.d.ts",
+        "require": "./graph.d.cts",
+        "default": "./graph.d.ts"
+      },
+      "import": "./graph.js",
+      "require": "./graph.cjs"
     },
     "./llm": {
       "types": {

@@ -155,6 +155,7 @@ See the [LLM-as-judge](#llm-as-judge) section for more information on how to cus
 
   </details>
 
+  - [Graph evaluators](#graph-evaluators)
   - [Creating your own](#creating-your-own)
     - [Evaluator interface](#evaluator-interface)
     - [Logging to LangSmith](#logging-to-langsmith)
@@ -2008,6 +2009,52 @@ console.log(result);
     score: 0.9147273943905653,
 }
 ```
+
+## Graph evaluators
+
+> [!NOTE]
+> Experimental. The API may change.
+
+`openevals/graph` builds one evaluator out of smaller steps: code nodes for deterministic checks and LLM nodes for judgments. Each node reads paths into the run or example, or the outputs of earlier nodes, and the graph runs every node after the nodes it reads. Each node shows up as its own step in the LangSmith trace.
+
+```ts
+import { Example, Graph, LLM, Run, node } from "openevals/graph";
+
+const answer = node(
+  { name: "answer", inputs: { answer: Run.outputs.answer } },
+  ({ answer }) => ({ text: String(answer ?? "").trim() })
+);
+
+const correct = new LLM({
+  name: "correct",
+  model: "openai:gpt-4.1-mini",
+  prompt: "Question: {{question}}\nReference: {{reference}}\nAnswer: {{answer}}\nScore the answer from 0 to 1.",
+  inputs: {
+    question: Run.inputs.question,
+    reference: Example.outputs.answer,
+    answer: answer.outputs.text,
+  },
+});
+
+const entry = node(
+  { name: "entry", inputs: { answer, correct } },
+  ({ answer, correct }) =>
+    answer.text === ""
+      ? { score: 0, comment: "No answer" }
+      : { score: correct.score }
+);
+
+const graph = new Graph([answer, correct, entry]);
+
+export const evaluator = graph.asEvaluator(entry);
+```
+
+- `node({ name, inputs }, fn)` is a code node. `fn` receives one object with a value for each key in `inputs`.
+- `new LLM({ name, model, prompt, inputs, outputSchema? })` asks a chat model for structured output. `{{key}}` in the prompt is replaced with input `key`. Without `outputSchema` it returns `{ score: number }`.
+- An input is a path into the context (`Run`, `Example`, `Thread`, `Trajectory`), a path into another node's outputs (`correct.outputs.score`), or another node (its whole outputs).
+- `graph.asEvaluator(entry, { key? })` returns a `(run, example) => Promise<{ score, comment? }>` evaluator for LangSmith's `evaluate()` or a LangSmith code evaluator. `graph.run({ run, example })` returns every node's outputs.
+
+Keep each node a top-level `const` with a literal `name` and `inputs`, and list the nodes in a literal `new Graph([...])`. Tools that draw the graph read it from the source without running it.
 
 ## Creating your own
 

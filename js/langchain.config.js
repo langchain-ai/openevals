@@ -24,6 +24,7 @@ export const config = {
     index: "index",
     "code/typescript": "code/typescript",
     "code/e2b": "code/e2b/index",
+    graph: "graph/index",
     llm: "llm",
     prompts: "prompts/index",
     types: "types",

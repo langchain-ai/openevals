@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional, Union
 
 from langchain_core.decisions import BaseDecisionModel, Choice, Noul, Question, Score
+from langchain_core.messages import BaseMessage
 from langsmith import traceable
 
 __all__ = [
@@ -187,6 +188,18 @@ class LLM(_Node):
         return result.model_dump() if hasattr(result, "model_dump") else result
 
 
+def _is_messages(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(
+            isinstance(m, BaseMessage)
+            or (isinstance(m, dict) and ("role" in m or "type" in m))
+            for m in value
+        )
+    )
+
+
 class DecisionModel(_Node):
     """Asks a decision model typed questions about its inputs.
 
@@ -226,7 +239,8 @@ class DecisionModel(_Node):
         return TypeSafeClassifier(model=name)
 
     def _run(self, values: dict) -> dict:
-        state = next(iter(values.values())) if len(values) == 1 else values
+        only = next(iter(values.values())) if len(values) == 1 else None
+        state = only if _is_messages(only) else values
         response = self._decision_model().invoke(
             {"state": state, "questions": self._questions}
         )

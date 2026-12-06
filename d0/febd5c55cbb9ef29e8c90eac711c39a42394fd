@@ -1,0 +1,21 @@
+python/tests/code/test_code_llm_as_judge.py
+  s_f843badf6c83e7::t_9068215702973f 37,42-44,165,172-175
+python/tests/test_llm.py
+  s_f843badf6c83e7::t_9357f89de4e4c1 301-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d0febd5c55cbb9ef29e8c90eac711c39a42394fd",
+  "prompts": {},
+  "sessions": {
+    "s_f843badf6c83e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee2ca209-1a5e-4836-b6d7-9ac518368419",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brendan Whiting <brendan.whiting@langchain.dev>"
+    }
+  }
+}

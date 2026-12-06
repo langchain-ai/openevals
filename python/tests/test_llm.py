@@ -298,8 +298,30 @@ def test_llm_as_judge_few_shot_examples():
     llm_as_judge = create_llm_as_judge(
         prompt="Are these two foo? {inputs} {outputs}",
         few_shot_examples=[
-            {"inputs": {"a": 1, "b": 2}, "outputs": {"a": 1, "b": 2}, "score": 0.0},
-            {"inputs": {"a": 1, "b": 3}, "outputs": {"a": 1, "b": 2}, "score": 1.0},
+            {
+                "inputs": {"a": 1, "b": 2},
+                "outputs": {"a": 1, "b": 2},
+                "reasoning": "The input and output are identical, so they are not foo.",
+                "score": False,
+            },
+            {
+                "inputs": {"a": 1, "b": 3},
+                "outputs": {"a": 1, "b": 2},
+                "reasoning": "The input and output differ, so they are foo.",
+                "score": True,
+            },
+            {
+                "inputs": {"x": 5},
+                "outputs": {"x": 5},
+                "reasoning": "The input and output are identical, so they are not foo.",
+                "score": False,
+            },
+            {
+                "inputs": {"x": 5},
+                "outputs": {"x": 7},
+                "reasoning": "The input and output differ, so they are foo.",
+                "score": True,
+            },
         ],
         model="openai:gpt-6-luna",
     )

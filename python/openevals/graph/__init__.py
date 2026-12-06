@@ -226,8 +226,6 @@ class DecisionModel(_Node):
         return TypeSafeClassifier(model=name)
 
     def _run(self, values: dict) -> dict:
-        # A single input is sent as the state itself, so a message list arrives
-        # as a trajectory the model can pack. Several inputs stay keyed by name.
         state = next(iter(values.values())) if len(values) == 1 else values
         response = self._decision_model().invoke(
             {"state": state, "questions": self._questions}

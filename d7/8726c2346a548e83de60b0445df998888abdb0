@@ -1,0 +1,21 @@
+python/pyproject.toml
+  s_1937aacfc662c9::t_e293e4a4fe9258 3
+python/uv.lock
+  s_1937aacfc662c9::t_89091c392f8a20 1314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d78726c2346a548e83de60b0445df998888abdb0",
+  "prompts": {},
+  "sessions": {
+    "s_1937aacfc662c9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_1937aacfc662c9",
+        "model": "unknown"
+      },
+      "human_author": "Brendan Whiting <brendan.whiting@langchain.dev>"
+    }
+  }
+}

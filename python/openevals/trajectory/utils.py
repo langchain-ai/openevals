@@ -7,6 +7,7 @@ __all__ = [
 ]
 
 import json
+from collections import deque
 
 from openevals.types import (
     ChatCompletionMessage,
@@ -86,6 +87,52 @@ def _extract_tool_calls(messages: list[ChatCompletionMessage]) -> list[dict]:
     return tool_calls
 
 
+def _can_assign_all(
+    ref_count: int, out_count: int, matches: Callable[[int, int], bool]
+) -> bool:
+    # Each reference tool call needs its own output tool call. With a partial
+    # args match, the first output call taken may be the only one that fits a
+    # later reference call, so move earlier assignments when that frees a match.
+    # A free output call is tried first, so the usual case compares each
+    # reference call with one output call. Each pair is compared at most once.
+    if ref_count > out_count:
+        return False
+    cache: dict[tuple[int, int], bool] = {}
+
+    def cached_matches(ref_idx: int, out_idx: int) -> bool:
+        key = (ref_idx, out_idx)
+        if key not in cache:
+            cache[key] = matches(ref_idx, out_idx)
+        return cache[key]
+
+    free = dict.fromkeys(range(out_count))
+    assigned: dict[int, int] = {}
+    for start in range(ref_count):
+        queue = deque([start])
+        # For each reference call reached, the assignment it was reached through
+        parent: dict[int, Optional[tuple[int, int]]] = {start: None}
+        while queue:
+            ref_idx = queue.popleft()
+            out_idx = next((i for i in free if cached_matches(ref_idx, i)), None)
+            if out_idx is not None:
+                # Shift each assignment along the path back to the start
+                del free[out_idx]
+                while True:
+                    assigned[out_idx] = ref_idx
+                    step = parent[ref_idx]
+                    if step is None:
+                        break
+                    ref_idx, out_idx = step
+                break
+            for out_idx, owner in assigned.items():
+                if owner not in parent and cached_matches(ref_idx, out_idx):
+                    parent[owner] = (ref_idx, out_idx)
+                    queue.append(owner)
+        else:
+            return False
+    return True
+
+
 def _is_trajectory_superset(
     outputs: list[ChatCompletionMessage],
     reference_outputs: list[ChatCompletionMessage],
@@ -99,46 +146,21 @@ def _is_trajectory_superset(
     output_tool_calls = _extract_tool_calls(outputs)
     reference_tool_calls = _extract_tool_calls(reference_outputs)
 
-    # Keep track of which reference tool calls have been matched
-    matched_reference_calls = set()
-
-    # For each reference tool call, find a matching output tool call
-    for ref_call in reference_tool_calls:
-        ref_name = ref_call["name"]
-        ref_args = ref_call["args"]
-
-        found_match = False
-        for out_idx, out_call in enumerate(output_tool_calls):
-            out_name = out_call["name"]
-
-            # Names must match
-            if ref_name != out_name:
-                continue
-
-            # If we're already using this output call for a different match, skip
-            if out_idx in matched_reference_calls:
-                continue
-
-            # Check tool args according to match mode
-            matcher = _get_matcher_for_tool_name(
-                ref_name, tool_args_match_mode, tool_args_match_overrides
-            )
-
-            out_args = out_call["args"]
-            if swapped:
-                is_match = matcher(ref_args, out_args)
-            else:
-                is_match = matcher(out_args, ref_args)
-            if is_match:
-                matched_reference_calls.add(out_idx)
-                found_match = True
-                break
-
-        # If we didn't find a match for this reference call, we're not a superset
-        if not found_match:
+    def matches(ref_idx: int, out_idx: int) -> bool:
+        ref_call = reference_tool_calls[ref_idx]
+        out_call = output_tool_calls[out_idx]
+        # Names must match
+        if ref_call["name"] != out_call["name"]:
             return False
+        # Check tool args according to match mode
+        matcher = _get_matcher_for_tool_name(
+            ref_call["name"], tool_args_match_mode, tool_args_match_overrides
+        )
+        if swapped:
+            return matcher(ref_call["args"], out_call["args"])
+        return matcher(out_call["args"], ref_call["args"])
 
-    return True
+    return _can_assign_all(len(reference_tool_calls), len(output_tool_calls), matches)
 
 
 def _exact_match(tool_call: dict, reference_tool_call: dict) -> bool:

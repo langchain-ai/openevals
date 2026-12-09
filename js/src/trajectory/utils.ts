@@ -37,6 +37,74 @@ function _extractToolCalls(
   return toolCalls;
 }
 
+async function _canAssignAll(
+  refCount: number,
+  outCount: number,
+  matches: (refIdx: number, outIdx: number) => Promise<boolean>
+): Promise<boolean> {
+  // Each reference tool call needs its own output tool call. With a partial
+  // args match, the first output call taken may be the only one that fits a
+  // later reference call, so move earlier assignments when that frees a match.
+  // A free output call is tried first, so the usual case compares each
+  // reference call with one output call. Each pair is compared at most once.
+  if (refCount > outCount) {
+    return false;
+  }
+  const cache = new Map<number, boolean>();
+  const cachedMatches = async (refIdx: number, outIdx: number) => {
+    const key = refIdx * outCount + outIdx;
+    let isMatch = cache.get(key);
+    if (isMatch === undefined) {
+      isMatch = await matches(refIdx, outIdx);
+      cache.set(key, isMatch);
+    }
+    return isMatch;
+  };
+
+  const free = new Set<number>(Array.from({ length: outCount }, (_, i) => i));
+  const assigned = new Map<number, number>();
+  for (let start = 0; start < refCount; start++) {
+    const queue = [start];
+    // For each reference call reached, the assignment it was reached through
+    const parent = new Map<number, [number, number] | null>([[start, null]]);
+    let found = false;
+    while (queue.length > 0 && !found) {
+      let refIdx = queue.shift() as number;
+      let outIdx: number | undefined;
+      for (const candidate of free) {
+        if (await cachedMatches(refIdx, candidate)) {
+          outIdx = candidate;
+          break;
+        }
+      }
+      if (outIdx !== undefined) {
+        // Shift each assignment along the path back to the start
+        free.delete(outIdx);
+        for (;;) {
+          assigned.set(outIdx, refIdx);
+          const step = parent.get(refIdx);
+          if (!step) {
+            break;
+          }
+          [refIdx, outIdx] = step;
+        }
+        found = true;
+        break;
+      }
+      for (const [assignedOut, owner] of assigned) {
+        if (!parent.has(owner) && (await cachedMatches(refIdx, assignedOut))) {
+          parent.set(owner, [refIdx, assignedOut]);
+          queue.push(owner);
+        }
+      }
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function _isTrajectorySuperset(
   outputs: ChatCompletionMessage[],
   referenceOutputs: ChatCompletionMessage[],
@@ -50,54 +118,31 @@ export async function _isTrajectorySuperset(
   const outputToolCalls = _extractToolCalls(outputs);
   const referenceToolCalls = _extractToolCalls(referenceOutputs);
 
-  // Keep track of which reference tool calls have been matched
-  const matchedReferenceCalls = new Set<number>();
-
-  // For each reference tool call, find a matching output tool call
-  for (const refCall of referenceToolCalls) {
-    const refName = refCall.name;
-    const refArgs = refCall.args;
-
-    let foundMatch = false;
-    for (let outIdx = 0; outIdx < outputToolCalls.length; outIdx++) {
-      const outCall = outputToolCalls[outIdx];
-      const outName = outCall.name;
-
-      // Names must match
-      if (refName !== outName) {
-        continue;
-      }
-
-      // If we're already using this output call for a different match, skip
-      if (matchedReferenceCalls.has(outIdx)) {
-        continue;
-      }
-
-      // Check tool args according to match mode
-      const matcher = _getMatcherForToolName(
-        refName,
-        toolArgsMatchMode,
-        toolArgsMatchOverrides
-      );
-
-      const outArgs = outCall.args;
-      const isMatch = swapped
-        ? await matcher(refArgs, outArgs)
-        : await matcher(outArgs, refArgs);
-      if (isMatch) {
-        matchedReferenceCalls.add(outIdx);
-        foundMatch = true;
-        break;
-      }
-    }
-
-    // If we didn't find a match for this reference call, we're not a superset
-    if (!foundMatch) {
+  const matches = async (refIdx: number, outIdx: number): Promise<boolean> => {
+    const refCall = referenceToolCalls[refIdx];
+    const outCall = outputToolCalls[outIdx];
+    // Names must match
+    if (refCall.name !== outCall.name) {
       return false;
     }
-  }
+    // Check tool args according to match mode
+    const matcher = _getMatcherForToolName(
+      refCall.name,
+      toolArgsMatchMode,
+      toolArgsMatchOverrides
+    );
+    return Boolean(
+      swapped
+        ? await matcher(refCall.args, outCall.args)
+        : await matcher(outCall.args, refCall.args)
+    );
+  };
 
-  return true;
+  return _canAssignAll(
+    referenceToolCalls.length,
+    outputToolCalls.length,
+    matches
+  );
 }
 
 function _exactMatch(

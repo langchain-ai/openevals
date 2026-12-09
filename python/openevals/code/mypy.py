@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import subprocess
 import tempfile
 import os
@@ -15,19 +16,54 @@ from openevals.types import SimpleEvaluator, SimpleAsyncEvaluator
 from langchain_core.language_models.chat_models import BaseChatModel
 
 
-def _parse_mypy_output(stdout: bytes) -> Tuple[bool, str]:
+# mypy text diagnostic lines: "<path>.py[i]:<line>[:<col>[:<end_line>:<end_col>]]:
+# error|warning|note: ...". The column and end position are only printed with
+# --show-column-numbers / --show-error-end. The optional leading "<letter>:"
+# allows Windows paths with a drive letter.
+_MYPY_DIAGNOSTIC_RE = re.compile(
+    r"^(?:[A-Za-z]:)?[^:\r\n]*\.pyi?:\d+(?::\d+(?::\d+:\d+)?)?:"
+    r" (?:error|warning|note):"
+)
+
+
+def _is_json_diagnostic(line: str) -> bool:
+    # mypy --output=json prints one JSON object per diagnostic.
+    if not line.startswith("{"):
+        return False
     try:
-        # Parse the output - mypy gives line-by-line error messages
-        errors = []
-        for line in stdout.decode().split("\n"):
-            line_components = line.strip().split(":")
-            if len(line_components) > 2 and line_components[0].endswith(".py"):
-                display_line = ":".join(["python_file.py", *line_components])
-                errors.append(display_line)
-        score = len(errors) == 0
-        return (score, "\n".join(errors))
-    except json.JSONDecodeError:
-        return (False, f"Failed to parse Mypy output: {stdout.decode()}")
+        diagnostic = json.loads(line)
+    except ValueError:
+        return False
+    return (
+        isinstance(diagnostic, dict)
+        and "severity" in diagnostic
+        and "message" in diagnostic
+    )
+
+
+def _parse_mypy_output(
+    stdout: bytes,
+    stderr: bytes = b"",
+    returncode: Optional[int] = None,
+) -> Tuple[bool, str]:
+    # Parse the output - mypy gives line-by-line error messages
+    diagnostics = []
+    for line in stdout.decode(errors="replace").split("\n"):
+        stripped = line.strip()
+        if _MYPY_DIAGNOSTIC_RE.match(stripped) or _is_json_diagnostic(stripped):
+            diagnostics.append(f"python_file.py:{stripped}")
+    if diagnostics:
+        return (False, "\n".join(diagnostics))
+    # No diagnostics were recognised. mypy exits 0 when it is happy with the code
+    # and nonzero when it reports errors (1) or fails itself (2: bad arguments,
+    # internal error). Any nonzero exit with unrecognised output therefore means
+    # either type errors printed in an unknown format or a mypy failure, so fail
+    # closed instead of passing.
+    stderr_text = stderr.decode(errors="replace").strip()
+    if returncode not in (None, 0) or (returncode != 0 and stderr_text):
+        detail = stderr_text or stdout.decode(errors="replace").strip()
+        return (False, f"Mypy failed (exit code {returncode}): {detail}".rstrip())
+    return (True, "")
 
 
 def _analyze_with_mypy(
@@ -50,7 +86,7 @@ def _analyze_with_mypy(
             ],
             capture_output=True,
         )
-        return _parse_mypy_output(result.stdout)  # type: ignore
+        return _parse_mypy_output(result.stdout, result.stderr, result.returncode)
 
     finally:
         # Clean up
@@ -76,9 +112,9 @@ async def _analyze_with_mypy_async(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await process.communicate()
+        stdout, stderr = await process.communicate()
 
-        return _parse_mypy_output(stdout)  # type: ignore
+        return _parse_mypy_output(stdout, stderr, process.returncode)
 
     finally:
         # Clean up

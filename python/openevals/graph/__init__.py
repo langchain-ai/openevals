@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import json
+import os
 import re
+import tempfile
 from types import SimpleNamespace
 from typing import Any, Callable, Optional, Union
 
@@ -19,6 +22,7 @@ __all__ = [
     "node",
     "LLM",
     "DecisionModel",
+    "Agent",
     "Noul",
     "Score",
     "Choice",
@@ -245,6 +249,151 @@ class DecisionModel(_Node):
             {"state": state, "questions": self._questions}
         )
         return {key: getattr(a, a.type) for key, a in response.answers.items()}
+
+
+_AGENT_SYSTEM_PROMPT = (
+    "You are an evaluator. Judge only the criterion you are given, from evidence "
+    "you have read or checked yourself. Work efficiently: evaluators run under a "
+    "time limit."
+)
+
+
+def _as_text(value: Any) -> tuple[str, str]:
+    if isinstance(value, str):
+        return value, "txt"
+    if hasattr(value, "model_dump"):
+        value = value.model_dump()
+    return json.dumps(value, indent=2, default=str), "json"
+
+
+class Agent(_Node):
+    """Judges its inputs with a deep agent that can read, search, and run tools.
+
+    `{{name}}` placeholders in `instructions` inline those inputs; every other
+    input is written to `/inputs/<name>.txt` (or `.json`) for the agent to read,
+    so a long trajectory can be searched instead of filling the prompt.
+
+    `workspace="shell"` gives the agent a temporary directory and a shell, so it
+    can run code it is judging. Commands run on the machine that runs the
+    evaluator, so use it only where that is isolated, such as LangSmith's
+    sandboxed code evaluators.
+
+    Needs `deepagents`: `pip install "openevals[agent]"`.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: Union[str, Any],
+        instructions: str,
+        inputs: Optional[dict[str, _Ref]] = None,
+        output_schema: Optional[Any] = None,
+        feedback_key: str = "score",
+        tools: Optional[list[Any]] = None,
+        workspace: str = "memory",
+        max_steps: int = 25,
+        name: str = "Agent",
+        **_: Any,
+    ) -> None:
+        if workspace not in ("memory", "shell"):
+            raise ValueError('workspace must be "memory" or "shell"')
+        self._model, self._instructions = model, instructions
+        self._inputs = inputs or {}
+        self._output_schema, self._feedback_key = output_schema, feedback_key
+        self._tools, self._workspace = list(tools or []), workspace
+        self._max_steps, self._name = max_steps, name
+        if output_schema is None:
+            self._outputs = {feedback_key, "comment"}
+        elif isinstance(output_schema, dict):
+            self._outputs = set(output_schema["properties"])
+        else:
+            self._outputs = set(output_schema.__annotations__)
+
+    def _schema(self) -> Any:
+        schema = self._output_schema or {
+            "type": "object",
+            "properties": {
+                self._feedback_key: {"type": "number"},
+                "comment": {"type": "string"},
+            },
+            "required": [self._feedback_key, "comment"],
+        }
+        if isinstance(schema, dict):
+            schema = {"title": "verdict", "description": "Your verdict.", **schema}
+        return schema
+
+    def _task(self, values: dict, files: dict[str, str]) -> str:
+        task = re.sub(
+            r"\{\{(\w+)\}\}",
+            lambda m: _as_text(values[m[1]])[0] if m[1] in values else m[0],
+            self._instructions,
+        )
+        if files:
+            listing = "\n".join(
+                f"- {p} ({len(t):,} characters)" for p, t in files.items()
+            )
+            task += (
+                f"\n\nThe rest of what you are judging is in these files:\n{listing}"
+            )
+        return task
+
+    def _run(self, values: dict) -> Any:
+        try:
+            from deepagents import create_deep_agent
+        except ImportError as e:
+            raise ImportError(
+                'Agent needs deepagents; install it with `pip install "openevals[agent]"`'
+            ) from e
+        if self._workspace == "shell":
+            with tempfile.TemporaryDirectory(prefix="openevals-agent-") as root:
+                return self._invoke(create_deep_agent, values, root)
+        return self._invoke(create_deep_agent, values, None)
+
+    def _invoke(self, create_deep_agent: Any, values: dict, root: Optional[str]) -> Any:
+        inlined = set(re.findall(r"\{\{(\w+)\}\}", self._instructions))
+        files = {}
+        for key, value in values.items():
+            if key not in inlined:
+                text, ext = _as_text(value)
+                files[f"{root or ''}/inputs/{key}.{ext}"] = text
+
+        kwargs: dict[str, Any] = {}
+        state: dict[str, Any] = {}
+        task = self._task(values, files)
+        if root is not None:
+            from deepagents.backends import LocalShellBackend
+
+            # Real paths, so the file tools and the shell see the same files.
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(text)
+            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=False)
+            task += f"\n\nYour shell starts in {root}; work there."
+        elif files:
+            from deepagents.backends.utils import create_file_data
+
+            state["files"] = {p: create_file_data(t) for p, t in files.items()}
+
+        model = self._model
+        if isinstance(model, str):
+            from langchain.chat_models import init_chat_model
+
+            model = init_chat_model(model)
+        agent = create_deep_agent(
+            model=model,
+            tools=self._tools,
+            system_prompt=_AGENT_SYSTEM_PROMPT,
+            # A bare schema lets langchain use the provider's native structured
+            # output; its tool strategy forces a tool choice some models reject.
+            response_format=self._schema(),
+            **kwargs,
+        )
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": task}], **state},
+            {"recursion_limit": 2 * self._max_steps + 1},
+        )["structured_response"]
+        return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
 
 class Graph:

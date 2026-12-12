@@ -348,7 +348,8 @@ class Agent(LLM):
                 os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
                 with open(os.path.join(root, path), "w") as f:
                     f.write(text)
-            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=True)
+            # Real paths, so every path the file tools list also works in the shell.
+            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=False)
         elif files:
             from deepagents.backends.utils import create_file_data
 

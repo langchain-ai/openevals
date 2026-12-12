@@ -1,3 +1,4 @@
+import inspect
 import uuid
 import asyncio
 from typing import Any, Awaitable, Callable, Literal, Optional, Union
@@ -156,6 +157,24 @@ def _create_static_simulated_user(
     return _return_next_message
 
 
+def _trajectory_evaluator_kwargs(
+    evaluator: Callable[..., Any], outputs: Any, reference_outputs: Any
+) -> dict[str, Any]:
+    kwargs = {"outputs": outputs, "reference_outputs": reference_outputs}
+    try:
+        signature = inspect.signature(evaluator)
+    except (TypeError, ValueError):
+        # Preserve the existing call for evaluators without a signature.
+        return kwargs
+
+    # Check before calling so a TypeError inside the evaluator never triggers a retry.
+    try:
+        signature.bind_partial(reference_outputs=reference_outputs)
+    except TypeError:
+        del kwargs["reference_outputs"]
+    return kwargs
+
+
 @traceable(name="multiturn_simulator")
 def run_multiturn_simulation(
     *,
@@ -274,8 +293,11 @@ def run_multiturn_simulation(
     for trajectory_evaluator in trajectory_evaluators or []:
         try:
             trajectory_eval_result = trajectory_evaluator(
-                outputs=current_reduced_trajectory["trajectory"],
-                reference_outputs=reference_outputs,
+                **_trajectory_evaluator_kwargs(
+                    trajectory_evaluator,
+                    current_reduced_trajectory["trajectory"],
+                    reference_outputs,
+                )
             )
             if isinstance(trajectory_eval_result, list):
                 results.extend(trajectory_eval_result)
@@ -407,8 +429,11 @@ async def run_multiturn_simulation_async(
     for trajectory_evaluator in trajectory_evaluators or []:
         try:
             trajectory_eval_result = await trajectory_evaluator(
-                outputs=current_reduced_trajectory["trajectory"],
-                reference_outputs=reference_outputs,
+                **_trajectory_evaluator_kwargs(
+                    trajectory_evaluator,
+                    current_reduced_trajectory["trajectory"],
+                    reference_outputs,
+                )
             )
             if isinstance(trajectory_eval_result, list):
                 results.extend(trajectory_eval_result)

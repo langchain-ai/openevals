@@ -172,9 +172,7 @@ class LLM(_Node):
             prompt = [("user", prompt)]
         return [{"role": role, "content": fill(text)} for role, text in prompt]
 
-    def _run(self, values: dict) -> Any:
-        from langchain.chat_models import init_chat_model
-
+    def _schema(self) -> Any:
         schema = self._output_schema or {
             "title": "result",
             "type": "object",
@@ -183,9 +181,14 @@ class LLM(_Node):
         }
         if isinstance(schema, dict):
             schema = {"title": "result", **schema}
+        return schema
+
+    def _run(self, values: dict) -> Any:
+        from langchain.chat_models import init_chat_model
+
         result = (
             init_chat_model(self._model)
-            .with_structured_output(schema)
+            .with_structured_output(self._schema())
             .invoke(self._messages(values))
         )
         # A Pydantic schema gives a model instance; TypedDicts and dicts give a dict.
@@ -251,49 +254,40 @@ class DecisionModel(_Node):
         return {key: getattr(a, a.type) for key, a in response.answers.items()}
 
 
-_AGENT_SYSTEM_PROMPT = (
-    "You are an evaluator. Judge only the criterion you are given, from evidence "
-    "you have read or checked yourself. Work efficiently: evaluators run under a "
-    "time limit."
-)
+class Agent(LLM):
+    """An LLM judge that runs as a deep agent, with tools and a workspace.
 
+    Takes the same `model`, `prompt`, `inputs`, `output_schema`, and
+    `feedback_key` as `LLM`, and adds nothing to the prompt. Inputs named as
+    `{{name}}` placeholders are filled into the prompt; every other input is a
+    file at `inputs/<name>` in the agent's workspace (text as is, anything else
+    as JSON), for the prompt to point the agent at. `model` can also be a chat
+    model instance.
 
-def _as_text(value: Any) -> tuple[str, str]:
-    if isinstance(value, str):
-        return value, "txt"
-    if hasattr(value, "model_dump"):
-        value = value.model_dump()
-    return json.dumps(value, indent=2, default=str), "json"
+    `workspace="shell"` makes the workspace a temporary directory and gives the
+    agent a shell that starts in it, so it can run code it is judging. Commands
+    run on the machine that runs the evaluator, so use it only where that is
+    isolated, such as LangSmith's sandboxed code evaluators.
 
-
-class Agent(_Node):
-    """Judges its inputs with a deep agent that can read, search, and run tools.
-
-    `{{name}}` placeholders in `instructions` inline those inputs; every other
-    input is written to `/inputs/<name>.txt` (or `.json`) for the agent to read,
-    so a long trajectory can be searched instead of filling the prompt.
-
-    `workspace="shell"` gives the agent a temporary directory and a shell, so it
-    can run code it is judging. Commands run on the machine that runs the
-    evaluator, so use it only where that is isolated, such as LangSmith's
-    sandboxed code evaluators.
-
-    Needs `deepagents`: `pip install "openevals[agent]"`.
+    `max_steps` caps the agent's model calls. Needs `deepagents`:
+    `pip install "openevals[agent]"`.
 
     ```python
     judge = Agent(
         model="anthropic:claude-sonnet-5-5",
-        instructions="Did the agent's tool calls actually do what the user asked?",
+        prompt="Read inputs/messages. Did the agent's tool calls do what the user asked?",
         inputs={"messages": Run.outputs.messages},
     )
     ```
     """
 
+    _run_type = "chain"
+
     def __init__(
         self,
         *,
         model: Union[str, Any],
-        instructions: str,
+        prompt: Union[str, list[tuple[str, str]]],
         inputs: Optional[dict[str, _Ref]] = None,
         output_schema: Optional[Any] = None,
         feedback_key: str = "score",
@@ -305,45 +299,31 @@ class Agent(_Node):
     ) -> None:
         if workspace not in ("memory", "shell"):
             raise ValueError('workspace must be "memory" or "shell"')
-        self._model, self._instructions = model, instructions
-        self._inputs = inputs or {}
-        self._output_schema, self._feedback_key = output_schema, feedback_key
-        self._tools, self._workspace = list(tools or []), workspace
-        self._max_steps, self._name = max_steps, name
-        if output_schema is None:
-            self._outputs = {feedback_key, "comment"}
-        elif isinstance(output_schema, dict):
-            self._outputs = set(output_schema["properties"])
-        else:
-            self._outputs = set(output_schema.__annotations__)
-
-    def _schema(self) -> Any:
-        schema = self._output_schema or {
-            "type": "object",
-            "properties": {
-                self._feedback_key: {"type": "number"},
-                "comment": {"type": "string"},
-            },
-            "required": [self._feedback_key, "comment"],
-        }
-        if isinstance(schema, dict):
-            schema = {"title": "verdict", "description": "Your verdict.", **schema}
-        return schema
-
-    def _task(self, values: dict, files: dict[str, str]) -> str:
-        task = re.sub(
-            r"\{\{(\w+)\}\}",
-            lambda m: _as_text(values[m[1]])[0] if m[1] in values else m[0],
-            self._instructions,
+        super().__init__(
+            model=model,
+            prompt=prompt,
+            inputs=inputs,
+            output_schema=output_schema,
+            feedback_key=feedback_key,
+            name=name,
         )
-        if files:
-            listing = "\n".join(
-                f"- {p} ({len(t):,} characters)" for p, t in files.items()
-            )
-            task += (
-                f"\n\nThe rest of what you are judging is in these files:\n{listing}"
-            )
-        return task
+        self._tools, self._workspace = list(tools or []), workspace
+        self._max_steps = max_steps
+
+    def _files(self, values: dict) -> dict[str, str]:
+        prompt = (
+            self._prompt if isinstance(self._prompt, list) else [("", self._prompt)]
+        )
+        placeholders = {
+            m for _, text in prompt for m in re.findall(r"\{\{(\w+)\}\}", text)
+        }
+        return {
+            f"inputs/{key}": value
+            if isinstance(value, str)
+            else json.dumps(value, indent=2, default=str)
+            for key, value in values.items()
+            if key not in placeholders
+        }
 
     def _run(self, values: dict) -> Any:
         try:
@@ -358,31 +338,24 @@ class Agent(_Node):
         return self._invoke(create_deep_agent, values, None)
 
     def _invoke(self, create_deep_agent: Any, values: dict, root: Optional[str]) -> Any:
-        inlined = set(re.findall(r"\{\{(\w+)\}\}", self._instructions))
-        files = {}
-        for key, value in values.items():
-            if key not in inlined:
-                text, ext = _as_text(value)
-                files[f"{root or ''}/inputs/{key}.{ext}"] = text
-
+        files = self._files(values)
         kwargs: dict[str, Any] = {}
         state: dict[str, Any] = {}
-        task = self._task(values, files)
         if root is not None:
             from deepagents.backends import LocalShellBackend
 
-            # Real paths, so the file tools and the shell see the same files.
             for path, text in files.items():
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w") as f:
+                os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(root, path), "w") as f:
                     f.write(text)
-            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=False)
-            task += f"\n\nYour shell starts in {root}; work there."
+            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=True)
         elif files:
             from deepagents.backends.utils import create_file_data
 
-            state["files"] = {p: create_file_data(t) for p, t in files.items()}
+            state["files"] = {f"/{p}": create_file_data(t) for p, t in files.items()}
 
+        messages = self._messages(values)
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         model = self._model
         if isinstance(model, str):
             from langchain.chat_models import init_chat_model
@@ -391,14 +364,14 @@ class Agent(_Node):
         agent = create_deep_agent(
             model=model,
             tools=self._tools,
-            system_prompt=_AGENT_SYSTEM_PROMPT,
+            system_prompt=system or None,
             # A bare schema lets langchain use the provider's native structured
             # output; its tool strategy forces a tool choice some models reject.
             response_format=self._schema(),
             **kwargs,
         )
         result = agent.invoke(
-            {"messages": [{"role": "user", "content": task}], **state},
+            {"messages": [m for m in messages if m["role"] != "system"], **state},
             {"recursion_limit": 2 * self._max_steps + 1},
         )["structured_response"]
         return result.model_dump() if hasattr(result, "model_dump") else dict(result)

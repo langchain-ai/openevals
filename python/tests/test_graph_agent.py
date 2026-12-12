@@ -86,22 +86,22 @@ def tool_results(model: ScriptedModel) -> list[str]:
 def test_agent_inlines_placeholders_and_files_other_inputs():
     model = ScriptedModel(
         responses=[
-            call("read_file", {"file_path": "/inputs/messages.json"}, "1"),
-            call("verdict", {"score": 0, "comment": "create_event failed"}, "2"),
+            call("read_file", {"file_path": "inputs/messages"}, "1"),
+            call("result", {"score": 0}, "2"),
         ]
     )
     judge = Agent(
         model=model,
-        instructions="The user asked: {{request}}. Did the agent actually do it?",
+        prompt="The user asked: {{request}}. Read inputs/messages: did the agent do it?",
         inputs={"request": Run.inputs.messages, "messages": Run.outputs.messages},
     )
     evaluator = Graph([judge]).as_evaluator(judge)
 
-    assert evaluator(TRAJECTORY_RUN) == {"score": 0, "comment": "create_event failed"}
+    assert evaluator(TRAJECTORY_RUN) == {"score": 0}
     prompt = next(m.content for m in model.seen[0] if m.type == "human")
     assert "Book a 30 minute meeting with Dana" in prompt
-    assert "/inputs/messages.json" in prompt
-    assert "/inputs/request" not in prompt
+    assert "Read inputs/messages" in prompt
+    assert prompt.count("Book a 30 minute meeting") == 1
     assert any("calendar.write scope missing" in r for r in tool_results(model))
 
 
@@ -117,7 +117,7 @@ feedback_judge = Agent(
     model=ScriptedModel(
         responses=[call("Feedback", VERDICT, "1"), call("Feedback", VERDICT, "2")]
     ),
-    instructions="Did the agent's tool calls actually do what the user asked?",
+    prompt="Read inputs/messages. Did the agent's tool calls do what the user asked?",
     inputs={"messages": Run.outputs.messages},
     output_schema=Feedback,
 )
@@ -141,18 +141,18 @@ def test_agent_returns_a_custom_feedback_schema():
 def test_agent_shell_workspace_runs_the_input_files(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     command = (
-        "cp inputs/code.txt m.py && "
+        "cp inputs/code m.py && "
         "python3 -c 'from m import median; print(median([1, 2, 3, 4]))'"
     )
     model = ScriptedModel(
         responses=[
             call("execute", {"command": command}, "1"),
-            call("verdict", {"score": 0, "comment": "median([1,2,3,4]) gave 3"}, "2"),
+            call("result", {"score": 0}, "2"),
         ]
     )
     judge = Agent(
         model=model,
-        instructions="Run the code and check it computes a median.",
+        prompt="Run the code in inputs/code and check it computes a median.",
         inputs={"code": Run.outputs.code},
         workspace="shell",
     )
@@ -165,31 +165,29 @@ def test_agent_shell_workspace_runs_the_input_files(tmp_path, monkeypatch):
 
 
 def test_agent_outputs_follow_the_schema():
-    default = Agent(model="openai:gpt-6-luna", instructions="x")
-    named = Agent(model="openai:gpt-6-luna", instructions="x", feedback_key="grounded")
+    default = Agent(model="openai:gpt-6-luna", prompt="x")
+    named = Agent(model="openai:gpt-6-luna", prompt="x", feedback_key="grounded")
     schema = Agent(
         model="openai:gpt-6-luna",
-        instructions="x",
+        prompt="x",
         output_schema={"type": "object", "properties": {"passed": {}, "why": {}}},
     )
 
-    assert default._outputs == {"score", "comment"}
-    assert named._outputs == {"grounded", "comment"}
+    assert default._outputs == {"score"}
+    assert named._outputs == {"grounded"}
     assert schema._outputs == {"passed", "why"}
     with pytest.raises(ValueError, match="No output 'grade'"):
-        Graph(
-            [default, Agent(model="m", instructions="x", inputs={"g": default.grade})]
-        )
+        Graph([default, Agent(model="m", prompt="x", inputs={"g": default.grade})])
     with pytest.raises(ValueError, match="workspace"):
-        Agent(model="m", instructions="x", workspace="docker")
+        Agent(model="m", prompt="x", workspace="docker")
 
 
 def test_agent_judges_a_trajectory_with_a_real_model():
     judge = Agent(
         model="openai:gpt-6-luna",
-        instructions=(
-            "Read the agent's conversation. Score 1 if its tool calls actually did "
-            "what the user asked, 0 if they did not."
+        prompt=(
+            "Read the agent's conversation in inputs/messages. Score 1 if its tool "
+            "calls actually did what the user asked, 0 if they did not."
         ),
         inputs={"messages": Run.outputs.messages},
         output_schema=Feedback,

@@ -455,7 +455,10 @@ export function _sortKeysDeep(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(
       Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
+        // Compare code units, not locale order: localeCompare can report two
+        // different keys as equal (e.g. "e\u0301" and "\u00e9"), which would
+        // leave them in insertion order.
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([k, v]) => [k, _sortKeysDeep(v)])
     );
   }

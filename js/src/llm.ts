@@ -217,10 +217,12 @@ function _stringifyPromptParam(param: unknown): string {
 
     const objParam = param as Record<string, unknown>;
     if ("messages" in objParam && Array.isArray(objParam.messages)) {
-      objParam.messages = objParam.messages.map((message) =>
-        isBaseMessage(message) ? _convertToOpenAIMessage(message) : message
-      );
-      return JSON.stringify(objParam);
+      return JSON.stringify({
+        ...objParam,
+        messages: objParam.messages.map((message) =>
+          isBaseMessage(message) ? _convertToOpenAIMessage(message) : message
+        ),
+      });
     }
     return JSON.stringify(param);
   }

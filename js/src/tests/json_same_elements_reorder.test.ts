@@ -89,3 +89,45 @@ describe("json match same_elements reordered records", () => {
     ]);
   });
 });
+
+describe.each(["subset", "superset"] as const)(
+  "json match %s containment",
+  (listMatchMode) => {
+    const containment: [unknown[], unknown[], number][] = [
+      [[{ a: 1 }], [{ a: 1, b: 2 }, { a: 1 }], 1],
+      [[{ a: 1 }, { a: 1, b: 2 }], [{ a: 1, b: 2 }, { a: 1 }], 1],
+      [
+        [{ a: [1], id: 5 }],
+        [
+          { a: [1], b: 2 },
+          { a: [1], id: 6 },
+        ],
+        1,
+      ],
+      [[{ a: 1 }, { a: 1 }], [{ a: 1 }, { a: 2 }], 0.5],
+      [[{ a: 1 }, { a: 2 }], [{ a: 1, b: 2 }, { a: 1 }], 0.25],
+    ];
+    test.each(containment)(
+      "%j in %j scores %d",
+      async (required, candidates, expected) => {
+        const evaluator = createJsonMatchEvaluator({
+          listMatchMode,
+          aggregator: "average",
+          listAggregator: "average",
+          excludeKeys: ["id"],
+        });
+        const [outputs, referenceOutputs] =
+          listMatchMode === "subset"
+            ? [required, candidates]
+            : [candidates, required];
+        const result = await evaluator({ outputs, referenceOutputs });
+        expect(result).toEqual([
+          expect.objectContaining({
+            key: "json_match:average",
+            score: expected,
+          }),
+        ]);
+      }
+    );
+  }
+);

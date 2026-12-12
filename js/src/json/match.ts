@@ -75,6 +75,36 @@ const USER_PROMPT = `Please evaluate the accuracy of the following output keys a
 {reference_outputs}
 </Expected Outputs>`;
 
+// Only override greedy scoring if every required record has a distinct match.
+function _completeMatches(
+  required: RecordStringAny[],
+  candidates: RecordStringAny[],
+  excludeKeys: string[],
+  rubric: Record<string, string>
+): Map<number, number> {
+  if (required.length > candidates.length) return new Map();
+  const comparable = (item: RecordStringAny) =>
+    Object.fromEntries(
+      Object.entries(item).filter(
+        ([key]) => !excludeKeys.includes(key) && !(key in rubric)
+      )
+    );
+  const available = new Map(candidates.map((item, i) => [i, comparable(item)]));
+  const matches = new Map<number, number>();
+  for (const [i, item] of required.entries()) {
+    const target = comparable(item);
+    for (const [j, candidate] of available) {
+      if (_deepEqual(candidate, target)) {
+        matches.set(i, j);
+        available.delete(j);
+        break;
+      }
+    }
+    if (!matches.has(i)) return new Map();
+  }
+  return matches;
+}
+
 function _prepareParameters({
   outputs,
   referenceOutputs,
@@ -143,12 +173,20 @@ function _prepareParameters({
         });
       });
     } else if (listMatchMode === "superset") {
-      const availableOutputs = Array.from(Array(outputs.length).keys());
+      const exactMatches = _completeMatches(
+        referenceOutputs,
+        outputs,
+        excludeKeys,
+        rubric
+      );
+      const availableOutputs = exactMatches.size
+        ? []
+        : Array.from(Array(outputs.length).keys());
       const matchedReferences = new Set<number>();
 
       referenceOutputs.forEach((refItem, i) => {
         let bestMatchScore = -1;
-        let bestMatchIdx: number | undefined;
+        let bestMatchIdx = exactMatches.get(i);
 
         availableOutputs.forEach((outIdx) => {
           const outputItem = outputs[outIdx];
@@ -179,7 +217,9 @@ function _prepareParameters({
             referenceOutputsToUse[`${key}_${i}`] = value;
           });
 
-          availableOutputs.splice(availableOutputs.indexOf(bestMatchIdx), 1);
+          if (!exactMatches.has(i)) {
+            availableOutputs.splice(availableOutputs.indexOf(bestMatchIdx), 1);
+          }
           matchedReferences.add(i);
         } else {
           // There were extra reference items
@@ -193,39 +233,17 @@ function _prepareParameters({
       const matchedOutputs = new Set<number>();
 
       let exactMatches = new Map<number, number>();
-      if (listMatchMode === "same_elements") {
-        // Detect a full multiset match before applying the score-based
-        // greedy matching below. This keeps reordered records from
-        // consuming a partial match that leaves another exact pair
-        // impossible to form without changing partial-match scoring.
-        const filterForMatch = (item: RecordStringAny) =>
-          Object.fromEntries(
-            Object.entries(item).filter(
-              ([key]) => !excludeKeys.includes(key) && !(key in rubric)
-            )
-          );
-        const candidateMatches = new Map<number, number>();
-        const candidateReferences = [...availableReferences];
-        outputs.forEach((outputItem, i) => {
-          const outputItemForMatch = filterForMatch(outputItem);
-          const matchPos = candidateReferences.findIndex((refIdx) =>
-            _deepEqual(
-              outputItemForMatch,
-              filterForMatch(referenceOutputs[refIdx])
-            )
-          );
-          if (matchPos !== -1) {
-            candidateMatches.set(i, candidateReferences[matchPos]);
-            candidateReferences.splice(matchPos, 1);
-          }
-        });
-        if (
-          candidateMatches.size === outputs.length &&
-          outputs.length === referenceOutputs.length
-        ) {
-          exactMatches = candidateMatches;
-          availableReferences = candidateReferences;
-        }
+      if (
+        listMatchMode === "subset" ||
+        outputs.length === referenceOutputs.length
+      ) {
+        exactMatches = _completeMatches(
+          outputs,
+          referenceOutputs,
+          excludeKeys,
+          rubric
+        );
+        if (exactMatches.size) availableReferences = [];
       }
 
       outputs.forEach((outputItem, i) => {

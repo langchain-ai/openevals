@@ -279,6 +279,14 @@ class Agent(_Node):
     sandboxed code evaluators.
 
     Needs `deepagents`: `pip install "openevals[agent]"`.
+
+    ```python
+    judge = Agent(
+        model="anthropic:claude-sonnet-5-5",
+        instructions="Did the agent's tool calls actually do what the user asked?",
+        inputs={"messages": Run.outputs.messages},
+    )
+    ```
     """
 
     def __init__(

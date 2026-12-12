@@ -1,0 +1,21 @@
+python/openevals/graph/__init__.py
+  s_e0ba0be44d2714::t_ebffb66c301f7a 175,184-188,191,257-258,260-265,267-270,272-273,278,284-285,290,302-309,311,313-315,317-326,341,348-349,351,355,357-358,367,374
+python/tests/test_graph_agent.py
+  s_e0ba0be44d2714::t_40559778683206 89-90,95,100,103-104,120,144,150,155,168-169,172,176-177,180,182,188-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "033de80bcc193f82e02d5ca9cca25eeb6090deb6",
+  "prompts": {},
+  "sessions": {
+    "s_e0ba0be44d2714": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9c99a323-fa9e-4a34-a1fe-22cc456c3486",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brendan Whiting <brendan.whiting@langchain.dev>"
+    }
+  }
+}

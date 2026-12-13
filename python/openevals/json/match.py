@@ -46,17 +46,24 @@ def _validate_parameters(
     judge: Optional[Union[ModelClient, BaseChatModel]],
     model: Optional[str],
     rubric: Dict[str, str],
+    list_match_mode: str,
 ) -> None:
-    """Validate that judge/model and rubric parameters are consistent.
+    """Validate the list matching mode and the judge/model and rubric parameters.
 
     Args:
         judge: The judge model client
         model: The model name string
         rubric: The rubric dictionary
+        list_match_mode: How records should be paired across lists.
 
     Raises:
         ValueError: If the combination of parameters is invalid
     """
+    if list_match_mode not in ("superset", "subset", "same_elements", "ordered"):
+        raise ValueError(
+            f"Invalid list_match_mode {list_match_mode!r}. "
+            "Expected 'superset', 'subset', 'same_elements', or 'ordered'."
+        )
     if not judge and not model and len(rubric) != 0:
         raise ValueError("When passing rubric, either judge or model must be provided")
     if len(rubric) == 0 and (judge or model):
@@ -501,7 +508,9 @@ def create_json_match_evaluator(
     Returns:
         A function that takes in outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
     """
-    _validate_parameters(judge=judge, model=model, rubric=rubric)
+    _validate_parameters(
+        judge=judge, model=model, rubric=rubric, list_match_mode=list_match_mode
+    )
 
     def wrapped_evaluator(
         *,
@@ -837,7 +846,9 @@ def create_async_json_match_evaluator(
     Returns:
         A function that takes in outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
     """
-    _validate_parameters(judge=judge, model=model, rubric=rubric)
+    _validate_parameters(
+        judge=judge, model=model, rubric=rubric, list_match_mode=list_match_mode
+    )
 
     async def wrapped_evaluator(
         *,

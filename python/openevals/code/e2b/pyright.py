@@ -12,24 +12,9 @@ from openevals.code.base import (
 from openevals.types import SimpleEvaluator, SimpleAsyncEvaluator
 
 from openevals.code.e2b.sandbox.files import (
-    PYTHON_EVALUATOR_FILE,
-    EXTRACT_IMPORT_NAMES,
+    E2B_COMMAND,
     PYTHON_EVALUATOR_SEPARATOR,
 )
-
-E2B_COMMAND = (" && ").join(
-    [
-        f"echo '{EXTRACT_IMPORT_NAMES}' > extract_import_names.py",
-        f"echo '{PYTHON_EVALUATOR_FILE}' > run_pyright.py",
-        "export PIP_DISABLE_PIP_VERSION_CHECK=1",
-        "python3 extract_import_names.py > openevals_requirements.txt",
-        'if command -v "uv" >/dev/null 2>&1; then uv venv --quiet && uv pip install -r openevals_requirements.txt --quiet; else pip install -r openevals_requirements.txt --quiet --upgrade-strategy only-if-needed; fi',
-        'if command -v "pyright" >/dev/null 2>&1; then : ; else npm i -g pyright; fi',
-        f"echo '{PYTHON_EVALUATOR_SEPARATOR}'",
-        'if command -v "uv" >/dev/null 2>&1; then uv run python run_pyright.py; else python run_pyright.py; fi',
-    ]
-)
-
 
 def create_e2b_pyright_evaluator(
     *,

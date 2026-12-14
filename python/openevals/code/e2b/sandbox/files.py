@@ -77,3 +77,33 @@ file_path = "./outputs.py"
 imports = extract_import_names(file_path)
 print("\\n".join(imports))
 """
+
+
+def _create_e2b_execution_command(
+    *,
+    execution_command: str = "python",
+) -> str:
+    return (" && ").join(
+        [
+            f"echo '{EXTRACT_IMPORT_NAMES}' > extract_import_names.py",
+            "export PIP_DISABLE_PIP_VERSION_CHECK=1",
+            "python3 extract_import_names.py > openevals_requirements.txt",
+            'if command -v "uv" >/dev/null 2>&1; then uv venv --quiet && uv pip install -r openevals_requirements.txt --quiet; else pip install -r openevals_requirements.txt --quiet --upgrade-strategy only-if-needed; fi',
+            f"echo '{PYTHON_EVALUATOR_SEPARATOR}'",
+            f'if command -v "uv" >/dev/null 2>&1; then uv run {execution_command} outputs.py; else {execution_command} outputs.py; fi',
+        ]
+    )
+
+
+E2B_COMMAND = (" && ").join(
+    [
+        f"echo '{EXTRACT_IMPORT_NAMES}' > extract_import_names.py",
+        f"echo '{PYTHON_EVALUATOR_FILE}' > run_pyright.py",
+        "export PIP_DISABLE_PIP_VERSION_CHECK=1",
+        "python3 extract_import_names.py > openevals_requirements.txt",
+        'if command -v "uv" >/dev/null 2>&1; then uv venv --quiet && uv pip install -r openevals_requirements.txt --quiet; else pip install -r openevals_requirements.txt --quiet --upgrade-strategy only-if-needed; fi',
+        'if command -v "pyright" >/dev/null 2>&1; then : ; else npm i -g pyright; fi',
+        f"echo '{PYTHON_EVALUATOR_SEPARATOR}'",
+        'if command -v "uv" >/dev/null 2>&1; then uv run python run_pyright.py; else python run_pyright.py; fi',
+    ]
+)

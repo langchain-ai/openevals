@@ -46,7 +46,7 @@ builder.invoke({})
 """,
             False,
         ),
-        (
+        pytest.param(
             "Generate a good LangGraph app.",
             """
 import json
@@ -69,6 +69,12 @@ graph = builder.compile()
 graph.invoke({})
 """,
             True,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "Pyright 1.1.411 flags graph.invoke({}) with reportArgumentType under langgraph 1.2.24 and 1.3.3, with or without a sandbox; the upstream E2B copy of this case never runs in CI (no E2B_API_KEY). Strict, so it turns red once the fixture or Pyright changes."
+                ),
+            ),
         ),
     ],
 )

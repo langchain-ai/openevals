@@ -73,7 +73,11 @@ graph.invoke({})
     ],
 )
 async def test_tangle_pyright_evaluator(inputs, outputs, expected_result):
-    client = AsyncSandbox(api_key=os.environ["TANGLE_API_KEY"], timeout_ms=600_000)
+    client = AsyncSandbox(
+        api_key=os.environ["TANGLE_API_KEY"],
+        base_url="https://sandbox.tangle.tools",
+        timeout_ms=600_000,
+    )
     sandbox = await client.create()
     await sandbox.wait_for(SandboxStatus.RUNNING)
     evaluator = create_async_tangle_pyright_evaluator(

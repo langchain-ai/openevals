@@ -8,7 +8,11 @@ from openevals.code.tangle.pyright import create_tangle_pyright_evaluator
 
 @pytest.fixture(scope="module")
 def sandbox():
-    client = Sandbox(api_key=os.environ["TANGLE_API_KEY"], timeout_ms=600_000)
+    client = Sandbox(
+        api_key=os.environ["TANGLE_API_KEY"],
+        base_url="https://sandbox.tangle.tools",
+        timeout_ms=600_000,
+    )
     sandbox = client.create()
     sandbox.wait_for(SandboxStatus.RUNNING)
     yield sandbox

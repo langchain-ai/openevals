@@ -534,4 +534,34 @@ ls.describe("trajectory", () => {
       expect(result.score).toBe(false);
     }
   );
+
+  ls.test(
+    "strict match treats empty tool_calls array as equivalent to omitted tool_calls",
+    { inputs: {} },
+    async () => {
+      const evaluator = createTrajectoryMatchEvaluator({
+        trajectoryMatchMode: "strict",
+      });
+      const withEmpty = [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "Hello!", tool_calls: [] },
+      ] satisfies FlexibleChatCompletionMessage[];
+      const withoutField = [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "Hello!" },
+      ] satisfies FlexibleChatCompletionMessage[];
+
+      const forward = await evaluator({
+        outputs: withEmpty,
+        referenceOutputs: withoutField,
+      });
+      expect(forward.score).toBe(true);
+
+      const reverse = await evaluator({
+        outputs: withoutField,
+        referenceOutputs: withEmpty,
+      });
+      expect(reverse.score).toBe(true);
+    }
+  );
 });

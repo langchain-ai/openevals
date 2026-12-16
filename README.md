@@ -360,6 +360,51 @@ By convention, we generally suggest sticking to `inputs`, `outputs`, and `refere
 
 OpenEvals includes many prebuilt prompts for common evaluation scenarios. See the [Prebuilt prompts](#prebuilt-prompts) section for a full list organized by category.
 
+### Comparing two answers in both orders
+
+Use a pairwise judge to compare a candidate with a baseline on the same input
+and rubric. Each evaluation makes two judge calls with the answers presented in
+opposite orders. The result always includes `pairwise_order_agreement`. When
+the judge picks the same answer in both orders or returns two ties, the result
+also includes `pairwise_preference` (1 for the candidate, 0 for the baseline,
+0.5 for a tie). Report the agreement rate alongside preference, which is measured
+only on agreed pairs. A disagreement can reflect order sensitivity or other
+judge variability.
+
+**Python**
+
+```python
+from openevals import create_pairwise_llm_as_judge
+
+evaluate = create_pairwise_llm_as_judge(
+    model="openai:gpt-4.1-mini",
+    rubric="Prefer the answer that matches the signed billing terms.",
+)
+feedback = evaluate(
+    inputs="The signed order specifies monthly billing starting at go-live.",
+    outputs="Monthly billing starts at go-live.",
+    reference_outputs="Annual billing starts on signature.",
+)
+```
+
+Use `create_async_pairwise_llm_as_judge` for the same interface with an async evaluator.
+
+**TypeScript**
+
+```ts
+import { createPairwiseLLMAsJudge } from "openevals";
+
+const evaluate = createPairwiseLLMAsJudge({
+  model: "openai:gpt-4.1-mini",
+  rubric: "Prefer the answer that matches the signed billing terms.",
+});
+const feedback = await evaluate({
+  inputs: "The signed order specifies monthly billing starting at go-live.",
+  outputs: "Monthly billing starts at go-live.",
+  referenceOutputs: "Annual billing starts on signature.",
+});
+```
+
 ### Customizing prompts
 
 The `prompt` parameter for `create_llm_as_judge` may be an f-string, [LangChain prompt template](#customizing-with-langchain-prompt-templates), or a function that takes kwargs and returns a list of formatted messages.

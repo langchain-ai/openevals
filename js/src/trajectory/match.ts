@@ -6,13 +6,14 @@ import {
   ToolArgsMatchOverrides,
 } from "../types.js";
 import { _normalizeToOpenAIMessagesList, _runEvaluator } from "../utils.js";
+import { _scorer as trajectoryOrderedSupersetScorer } from "./ordered_superset.js";
 import { _scorer as trajectoryStrictScorer } from "./strict.js";
 import { _scorer as trajectoryUnorderedScorer } from "./unordered.js";
 import { _scorer as trajectorySubsetScorer } from "./subset.js";
 import { _scorer as trajectorySuperset } from "./superset.js";
 
 export type TrajectoryMatchMode =
-  "strict" | "unordered" | "subset" | "superset";
+  "strict" | "unordered" | "subset" | "superset" | "ordered_superset";
 
 type TrajectoryInput =
   | ChatCompletionMessage[]
@@ -27,7 +28,7 @@ type TrajectoryInput =
 /**
  * Creates an evaluator that compares trajectories between model outputs and reference outputs.
  *
- * @param options.trajectoryMatchMode - The mode for matching trajectories: "strict", "unordered", "subset", or "superset"
+ * @param options.trajectoryMatchMode - The mode for matching trajectories: "strict", "unordered", "subset", "superset", or "ordered_superset"
  * @param options.toolArgsMatchMode - Mode for matching tool arguments. Defaults to "exact".
  * @param options.toolArgsMatchOverrides - Dict containing custom overrides for tool argument matching.
  * @returns An async function that evaluates trajectory matches between outputs and references
@@ -45,7 +46,8 @@ export function createTrajectoryMatchEvaluator({
     | typeof trajectoryStrictScorer
     | typeof trajectoryUnorderedScorer
     | typeof trajectorySubsetScorer
-    | typeof trajectorySuperset;
+    | typeof trajectorySuperset
+    | typeof trajectoryOrderedSupersetScorer;
 
   if (trajectoryMatchMode === "strict") {
     scorer = trajectoryStrictScorer;
@@ -55,9 +57,11 @@ export function createTrajectoryMatchEvaluator({
     scorer = trajectorySubsetScorer;
   } else if (trajectoryMatchMode === "superset") {
     scorer = trajectorySuperset;
+  } else if (trajectoryMatchMode === "ordered_superset") {
+    scorer = trajectoryOrderedSupersetScorer;
   } else {
     throw new Error(
-      `Invalid trajectory match type: \`${trajectoryMatchMode}\`. Must be one of \`strict\`, \`unordered\`, \`subset\`, or \`superset\`.`
+      `Invalid trajectory match type: \`${trajectoryMatchMode}\`. Must be one of \`strict\`, \`unordered\`, \`subset\`, \`superset\`, or \`ordered_superset\`.`
     );
   }
 

@@ -1,4 +1,5 @@
-import { expect } from "vitest";
+import { describe, expect, test } from "vitest";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
 import * as ls from "langsmith/vitest";
 import { createAgent } from "langchain";
 import { MemorySaver } from "@langchain/langgraph";
@@ -406,4 +407,98 @@ ls.describe("Multiturn simulator", () => {
       expect(result.trajectory.length).toBeLessThan(20);
     }
   );
+});
+
+describe("app response batches", () => {
+  test("preserve a tool exchange and reply before the next user turn", async () => {
+    const call = new AIMessage({
+      id: "approval-call",
+      content: "",
+      tool_calls: [
+        { id: "approval", name: "check_approval", args: { quote: "Q-42" } },
+      ],
+    });
+    const toolResult = new ToolMessage({
+      content: "pending",
+      tool_call_id: "approval",
+    });
+    const reply: ChatCompletionMessage = {
+      role: "assistant",
+      content: "Quote Q-42 is awaiting approval.",
+      id: "approval-reply",
+    };
+
+    const result = await runMultiturnSimulation({
+      app: async ({ inputs }) =>
+        inputs.content === "Can I send quote Q-42?"
+          ? [inputs, call, toolResult, reply]
+          : {
+              messages: [
+                reply,
+                inputs,
+                { role: "assistant", content: "Nothing has been sent." },
+              ],
+            },
+      user: ({ trajectory, turnCounter }) => {
+        if (turnCounter === 1) {
+          expect(trajectory.map(({ role }) => role)).toEqual([
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+          ]);
+        }
+        return {
+          role: "user",
+          content:
+            turnCounter === 0 ? "Can I send quote Q-42?" : "Did you send it?",
+        };
+      },
+      stoppingCondition: ({ trajectory, turnCounter }) =>
+        turnCounter === 2 &&
+        trajectory.at(-1)?.content === "Nothing has been sent.",
+      maxTurns: 3,
+      trajectoryEvaluators: [
+        ({ outputs }) => ({
+          key: "approval_evidence",
+          score: (outputs as ChatCompletionMessage[]).some(
+            (message) =>
+              message.role === "tool" && message.tool_call_id === "approval"
+          ),
+        }),
+      ],
+    });
+
+    expect(result.trajectory.map(({ content }) => content)).toEqual([
+      "Can I send quote Q-42?",
+      "",
+      "pending",
+      reply.content,
+      "Did you send it?",
+      "Nothing has been sent.",
+    ]);
+    expect(result.trajectory[1]).toMatchObject({
+      id: "approval-call",
+      tool_calls: [{ id: "approval", function: { name: "check_approval" } }],
+    });
+    expect(result.trajectory[2]?.id).toBeTruthy();
+    expect(result.evaluatorResults).toEqual([
+      { key: "approval_evidence", score: true },
+    ]);
+  });
+
+  test("empty batches consume one turn and single messages remain supported", async () => {
+    const result = await runMultiturnSimulation({
+      app: ({ inputs }) =>
+        inputs.content === "First" ? [] : new AIMessage("Second reply"),
+      user: ["First", "Second"],
+      maxTurns: 2,
+    });
+
+    expect(result.trajectory.map(({ content }) => content)).toEqual([
+      "First",
+      "Second",
+      "Second reply",
+    ]);
+  });
 });

@@ -2,25 +2,24 @@ import json
 import os
 import uuid
 
-from langchain_openai import ChatOpenAI
+import pytest
 from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph_sdk import get_client
 from langsmith import testing as t
 from langsmith.wrappers import wrap_openai
-from langgraph.checkpoint.memory import MemorySaver
-
-from openevals.types import ChatCompletionMessage
+from openai import AsyncOpenAI, OpenAI
+from openevals.llm import create_async_llm_as_judge, create_llm_as_judge
 from openevals.simulators import (
+    create_async_llm_simulated_user,
+    create_llm_simulated_user,
     run_multiturn_simulation,
     run_multiturn_simulation_async,
-    create_llm_simulated_user,
-    create_async_llm_simulated_user,
 )
 from openevals.simulators.prebuilts import _is_internal_message
-from openevals.llm import create_llm_as_judge, create_async_llm_as_judge
-
-from openai import OpenAI, AsyncOpenAI
-import pytest
+from openevals.types import ChatCompletionMessage
 
 
 def _create_tool_calling_model() -> ChatOpenAI:
@@ -387,3 +386,124 @@ async def test_multiturn_message_with_chat_langchain():
     )
     t.log_outputs(res)
     assert res["evaluator_results"][0]["score"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+async def test_app_response_batches_preserve_tool_exchange(use_async):
+    call = AIMessage(
+        content="",
+        id="approval-call",
+        tool_calls=[
+            {"id": "approval", "name": "check_approval", "args": {"quote": "Q-42"}}
+        ],
+    )
+    tool_result = ToolMessage(content="pending", tool_call_id="approval")
+    reply = {
+        "role": "assistant",
+        "content": "Quote Q-42 is awaiting approval.",
+        "id": "approval-reply",
+    }
+
+    def app(inputs, *, thread_id):
+        if inputs["content"] == "Can I send quote Q-42?":
+            return [inputs, call, tool_result, reply]
+        return {
+            "messages": [
+                reply,
+                inputs,
+                {"role": "assistant", "content": "Nothing has been sent."},
+            ]
+        }
+
+    def user(trajectory, *, turn_counter, thread_id):
+        if turn_counter == 1:
+            assert [message["role"] for message in trajectory] == [
+                "user",
+                "assistant",
+                "tool",
+                "assistant",
+            ]
+        return {
+            "role": "user",
+            "content": "Can I send quote Q-42?"
+            if turn_counter == 0
+            else "Did you send it?",
+        }
+
+    def stop(trajectory, *, turn_counter):
+        return (
+            turn_counter == 2 and trajectory[-1]["content"] == "Nothing has been sent."
+        )
+
+    def check_approval_evidence(*, outputs, reference_outputs):
+        return {
+            "key": "approval_evidence",
+            "score": any(
+                message["role"] == "tool" and message["tool_call_id"] == "approval"
+                for message in outputs
+            ),
+        }
+
+    if use_async:
+
+        async def async_app(*args, **kwargs):
+            return app(*args, **kwargs)
+
+        async def async_user(*args, **kwargs):
+            return user(*args, **kwargs)
+
+        async def async_stop(*args, **kwargs):
+            return stop(*args, **kwargs)
+
+        async def async_check_approval_evidence(**kwargs):
+            return check_approval_evidence(**kwargs)
+
+        result = await run_multiturn_simulation_async(
+            app=async_app,
+            user=async_user,
+            stopping_condition=async_stop,
+            max_turns=3,
+            trajectory_evaluators=[async_check_approval_evidence],
+        )
+    else:
+        result = run_multiturn_simulation(
+            app=app,
+            user=user,
+            stopping_condition=stop,
+            max_turns=3,
+            trajectory_evaluators=[check_approval_evidence],
+        )
+
+    assert [message["content"] for message in result["trajectory"]] == [
+        "Can I send quote Q-42?",
+        "",
+        "pending",
+        reply["content"],
+        "Did you send it?",
+        "Nothing has been sent.",
+    ]
+    assert result["trajectory"][1]["id"] == "approval-call"
+    assert (
+        result["trajectory"][1]["tool_calls"][0]["function"]["name"] == "check_approval"
+    )
+    assert result["trajectory"][2]["id"]
+    assert result["evaluator_results"] == [{"key": "approval_evidence", "score": True}]
+
+
+@pytest.mark.parametrize("empty_batch", [[], ()], ids=["list", "tuple"])
+def test_empty_app_response_batch_consumes_one_turn(empty_batch):
+    def app(inputs, *, thread_id):
+        return (
+            empty_batch
+            if inputs["content"] == "First"
+            else AIMessage(content="Second reply")
+        )
+
+    result = run_multiturn_simulation(app=app, user=["First", "Second"], max_turns=2)
+
+    assert [message["content"] for message in result["trajectory"]] == [
+        "First",
+        "Second",
+        "Second reply",
+    ]

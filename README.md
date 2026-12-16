@@ -4085,6 +4085,10 @@ This prebuilt takes the following parameters:
 - `client`: A LangChain chat model instance. Must be populated if `model` is not populated.
 - `fixed_responses`: A list of hard-coded responses that will be returned in order. If the current conversation turn is greater than the number of responses in this array, the simulated user will generate a response via LLM.
 
+### Multiple app messages per turn
+
+The app receives the latest user message. In both Python and TypeScript it can return a single message, an ordered list of messages, or a LangGraph-style object with a `messages` list. For example, the app can return a tool call, its result, and the assistant’s reply in one turn. The stopping condition, next simulated user, and final trajectory evaluators see all those messages in order. Messages with an ID already in the trajectory are skipped, so an app that returns its full message history can reuse the existing IDs.
+
 ### Custom simulated users
 
 If you need other functionality beyond the prebuilt simulated user, you can create your own by wrapping it in a function with the correct signature:

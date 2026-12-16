@@ -139,6 +139,7 @@ See the [LLM-as-judge](#llm-as-judge) section for more information on how to cus
       <summary><a href="#agent-trajectory">Agent trajectory</a></summary>
 
     - [Trajectory match](#trajectory-match)
+      - [Ordered superset match](#ordered-superset-match)
       - [Strict match](#strict-match)
       - [Unordered match](#unordered-match)
       - [Subset and superset match](#subset-and-superset-match)
@@ -1555,12 +1556,19 @@ Trajectories should be formatted as lists of [OpenAI-style messages](https://pla
 
 ### Trajectory match
 
-`create_trajectory_match_evaluator`/`createTrajectoryMatchEvaluator` compares an agent's trajectory against a reference trajectory. You can set `trajectory_match_mode`/`trajectoryMatchMode` to one of four modes:
+`create_trajectory_match_evaluator`/`createTrajectoryMatchEvaluator` compares an agent's trajectory against a reference trajectory. You can set `trajectory_match_mode`/`trajectoryMatchMode` to one of five modes:
 
 - `"strict"` — same tool calls in the same order
 - `"unordered"` — same tool calls in any order
 - `"subset"` — output tool calls are a subset of reference
 - `"superset"` — output tool calls are a superset of reference
+- `"ordered_superset"` — reference tool-call messages appear in order, with extra messages allowed
+
+#### Ordered superset match
+
+Use `trajectory_match_mode="ordered_superset"` in Python or `trajectoryMatchMode: "ordered_superset"` in TypeScript to check a workflow that can take extra steps. For example, a reference can require an assistant message that requests a quote approval check followed by a separate assistant message that requests sending the quote. An extra account lookup between those two messages is allowed. Reversing the only two required steps, or placing both calls in the same message, fails the match.
+
+Each reference assistant message with tool calls must match a distinct output assistant message with the same tool calls, in the same message sequence. Parallel calls within one message can match in any order, using the configured tool argument matchers. Other messages are ignored. The reference must contain at least one assistant message with tool calls. This checks recorded calls. Use separate assertions for tool results, prior or repeated disallowed actions, and the final state.
 
 #### Strict match
 

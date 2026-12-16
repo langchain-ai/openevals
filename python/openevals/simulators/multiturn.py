@@ -1,22 +1,24 @@
-import uuid
 import asyncio
-from typing import Any, Awaitable, Callable, Literal, Optional, Union
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Literal, Optional, Union
+
+from langchain_core.messages import BaseMessage, BaseMessageChunk
+from langsmith import traceable
+
 from openevals.types import (
-    SimpleEvaluator,
-    SimpleAsyncEvaluator,
-    Messages,
     ChatCompletionMessage,
-)
-from openevals.types import (
+    Messages,
     MultiturnSimulationResult,
+    SimpleAsyncEvaluator,
+    SimpleEvaluator,
 )
 from openevals.utils import (
     _convert_to_openai_message,
     _normalize_to_openai_messages_list,
 )
-from langsmith import traceable
 
-from langchain_core.messages import BaseMessage, BaseMessageChunk
+_MultiturnAppResponse = Messages | Sequence[Messages] | dict
 
 
 def _wrap(app: Callable[..., Any], run_name: str, thread_id: str) -> Callable:
@@ -79,7 +81,7 @@ def _coerce_and_assign_id_to_message(
 
 def _trajectory_reducer(
     current_trajectory: Optional[dict],
-    new_update: ChatCompletionMessage,
+    new_update: _MultiturnAppResponse,
     *,
     update_source: Literal["app", "user"],
     turn_counter: Optional[int] = None,
@@ -114,6 +116,10 @@ def _trajectory_reducer(
         current_trajectory = {"trajectory": []}
 
     try:
+        if isinstance(new_update, Sequence) and not isinstance(
+            new_update, (str, bytes)
+        ):
+            new_update = {"messages": list(new_update)}
         coerced_new_update = _normalize_to_openai_messages_list(new_update)
     except ValueError:
         raise ValueError(
@@ -159,7 +165,7 @@ def _create_static_simulated_user(
 @traceable(name="multiturn_simulator")
 def run_multiturn_simulation(
     *,
-    app: Callable[[ChatCompletionMessage], ChatCompletionMessage],
+    app: Callable[[ChatCompletionMessage], _MultiturnAppResponse],
     user: Union[
         Callable[[ChatCompletionMessage], ChatCompletionMessage],
         list[Union[str, Messages]],
@@ -176,25 +182,19 @@ def run_multiturn_simulation(
     user simulator or a list of static user responses. The simulator supports
     evaluation of conversation trajectories and customizable stopping conditions.
 
-    Conversation trajectories are represented as a dict containing a key named "messages" whose
-    value is a list of message objects with "role" and "content" keys. The "app" and "user"
-    params both receive this trajectory as an input, and should return a
-    trajectory update dict with a new message or new messages under the "messages" key. The simulator
-    will dedupe these messages by id and merge them into the complete trajectory.
-
-    Additional fields are also permitted as part of the trajectory dict, which allows you to pass
-    additional information between the app and user if needed.
+    The simulated user receives the conversation trajectory. The app receives the latest
+    user message and can return a single message, a sequence of messages, or a dictionary
+    containing a "messages" list. All app messages are merged in order and deduplicated
+    by ID before the next user turn.
 
     Once "max_turns" is reached or a provided stopping condition is met, the final trajectory
     will be passed to provided trajectory evaluators, which will receive the final trajectory
     as an "outputs" kwarg.
 
     Args:
-        app: Your application. Must be a callable that takes the current conversation trajectory
-            and returns a trajectory update dict with new messages under the "messages" key (and optionally other fields).
+        app: Your application. Receives the latest user message and thread ID.
         user: The simulated user. Can be:
-            - A callable that takes the current conversation trajectory
-              and returns a trajectory update dict with new messages under the "messages" key (and optionally other fields).
+            - A callable that takes the current conversation trajectory and returns a user message.
             - A list of strings or Messages representing static user responses
         max_turns: Maximum number of conversation turns to simulate
         trajectory_evaluators: Optional list of evaluator functions that assess the conversation
@@ -257,11 +257,10 @@ def run_multiturn_simulation(
             turn_counter=turn_counter,
         )
         raw_outputs = wrapped_app(current_inputs)
-        current_outputs = _coerce_and_assign_id_to_message(raw_outputs)
         turn_counter += 1
         current_reduced_trajectory = _trajectory_reducer(
             current_reduced_trajectory,
-            current_outputs,
+            raw_outputs,
             update_source="app",
             turn_counter=turn_counter,
         )
@@ -292,7 +291,7 @@ def run_multiturn_simulation(
 @traceable(name="multiturn_simulator")
 async def run_multiturn_simulation_async(
     *,
-    app: Callable[[ChatCompletionMessage], Awaitable[ChatCompletionMessage]],
+    app: Callable[[ChatCompletionMessage], Awaitable[_MultiturnAppResponse]],
     user: Union[
         Callable[[ChatCompletionMessage], Awaitable[ChatCompletionMessage]],
         list[Union[str, Messages]],
@@ -309,25 +308,19 @@ async def run_multiturn_simulation_async(
     user simulator or a list of static user responses. The simulator supports
     evaluation of conversation trajectories and customizable stopping conditions.
 
-    Conversation trajectories are represented as a dict containing a key named "messages" whose
-    value is a list of message objects with "role" and "content" keys. The "app" and "user"
-    params both receive this trajectory as an input, and should return a
-    trajectory update dict with a new message or new messages under the "messages" key. The simulator
-    will dedupe these messages by id and merge them into the complete trajectory.
-
-    Additional fields are also permitted as part of the trajectory dict, which allows you to pass
-    additional information between the app and user if needed.
+    The simulated user receives the conversation trajectory. The app receives the latest
+    user message and can return a single message, a sequence of messages, or a dictionary
+    containing a "messages" list. All app messages are merged in order and deduplicated
+    by ID before the next user turn.
 
     Once "max_turns" is reached or a provided stopping condition is met, the final trajectory
     will be passed to provided trajectory evaluators, which will receive the final trajectory
     as an "outputs" kwarg.
 
     Args:
-        app: Your application. Must be a callable that takes the current conversation trajectory
-            and returns a trajectory update dict with new messages under the "messages" key (and optionally other fields).
+        app: Your application. Receives the latest user message and thread ID.
         user: The simulated user. Can be:
-            - A callable that takes the current conversation trajectory
-              and returns a trajectory update dict with new messages under the "messages" key (and optionally other fields).
+            - A callable that takes the current conversation trajectory and returns a user message.
             - A list of strings or Messages representing static user responses
         max_turns: Maximum number of conversation turns to simulate
         trajectory_evaluators: Optional list of evaluator functions that assess the conversation
@@ -390,11 +383,10 @@ async def run_multiturn_simulation_async(
             turn_counter=turn_counter,
         )
         raw_outputs = await wrapped_app(current_inputs)
-        current_outputs = _coerce_and_assign_id_to_message(raw_outputs)
         turn_counter += 1
         current_reduced_trajectory = _trajectory_reducer(
             current_reduced_trajectory,
-            current_outputs,
+            raw_outputs,
             update_source="app",
             turn_counter=turn_counter,
         )

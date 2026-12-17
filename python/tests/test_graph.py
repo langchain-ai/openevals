@@ -121,3 +121,32 @@ def test_postponed_annotations_local_shadowing_does_not_match_global_marker() ->
         {"outputs": {"answer": "from-run"}},
         {"outputs": {"answer": "from-example"}},
     ) == {"score": "from-example"}
+
+
+def test_postponed_annotations_does_not_retain_unrelated_locals() -> None:
+    unrelated_payload = object()
+
+    @node
+    def grade(sample: EvalRun) -> dict[str, str]:
+        return {"score": sample.outputs.answer}
+
+    assert "unrelated_payload" not in grade._local_ns
+    assert unrelated_payload not in grade._local_ns.values()
+
+
+def test_postponed_annotations_custom_eq_shadow_does_not_raise() -> None:
+    class RaisingEq:
+        def __eq__(self, _other: object) -> bool:
+            raise RuntimeError("custom __eq__ should not be invoked")
+
+    Run = RaisingEq()  # noqa: F841
+
+    @node
+    def grade(example: Run) -> dict[str, str]:
+        return {"score": example.outputs.answer}
+
+    evaluate = Graph([grade]).as_evaluator(grade)
+    assert evaluate(
+        {"outputs": {"answer": "from-run"}},
+        {"outputs": {"answer": "from-example"}},
+    ) == {"score": "from-example"}

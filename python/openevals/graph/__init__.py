@@ -52,12 +52,35 @@ _CONTEXT_MARKERS = (Run, Thread, Trajectory, Example)
 _CONTEXT_NAMES = {"run", "thread", "trajectory", "example", "ctx"}
 
 
+def _is_context_marker(obj: Any) -> bool:
+    return any(obj is marker for marker in _CONTEXT_MARKERS)
+
+
+def _annotation_root_names(fn: Callable[..., Any]) -> set[str]:
+    roots: set[str] = set()
+    for param in inspect.signature(fn).parameters.values():
+        if param.default is not param.empty or not isinstance(param.annotation, str):
+            continue
+        expr = param.annotation.strip()
+        if not expr:
+            continue
+        parts = expr.split(".")
+        if all(part.isidentifier() for part in parts):
+            roots.add(parts[0])
+    return roots
+
+
 def _capture_local_namespace(fn: Callable[..., Any]) -> dict[str, Any]:
+    roots = _annotation_root_names(fn)
+    if not roots:
+        return {}
     ns: dict[str, Any] = {}
     closure = getattr(fn, "__closure__", None)
     code = getattr(fn, "__code__", None)
     if closure and code:
         for name, cell in zip(code.co_freevars, closure):
+            if name not in roots:
+                continue
             try:
                 ns[name] = cell.cell_contents
             except ValueError:
@@ -74,9 +97,9 @@ def _capture_local_namespace(fn: Callable[..., Any]) -> dict[str, Any]:
             and frame.f_globals is fn_globals
             and frame.f_locals is not frame.f_globals
         ):
-            for key, val in frame.f_locals.items():
-                if key not in ns:
-                    ns[key] = val
+            for key in roots:
+                if key not in ns and key in frame.f_locals:
+                    ns[key] = frame.f_locals[key]
     finally:
         del frame
     return ns
@@ -86,7 +109,7 @@ def _resolve_context_marker(
     annotation: Any,
     namespaces: tuple[dict[str, Any], ...],
 ) -> _Ref | None:
-    if annotation in _CONTEXT_MARKERS:
+    if _is_context_marker(annotation):
         return annotation
     if not isinstance(annotation, str):
         return None
@@ -105,7 +128,7 @@ def _resolve_context_marker(
                 obj = getattr(obj, attr)
             except AttributeError:
                 return None
-        return obj if obj in _CONTEXT_MARKERS else None
+        return obj if _is_context_marker(obj) else None
     return None
 
 

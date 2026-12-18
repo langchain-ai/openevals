@@ -214,10 +214,16 @@ export function _chatCompletionMessagesToString(
     // Handle tool/function calls
     if (message.tool_calls) {
       const toolCallsStr = message.tool_calls
-        .map((call: { function: { name: string; arguments: string } }) => {
-          const func = call.function ?? {};
-          return `<tool_call>\n<name>${func.name ?? ""}</name>\n<arguments>${func.arguments ?? ""}</arguments>\n</tool_call>`;
-        })
+        .map(
+          (call: {
+            id?: string;
+            function: { name: string; arguments: string };
+          }) => {
+            const func = call.function ?? {};
+            const idLine = call.id ? `<id>${call.id}</id>\n` : "";
+            return `<tool_call>\n${idLine}<name>${func.name ?? ""}</name>\n<arguments>${func.arguments ?? ""}</arguments>\n</tool_call>`;
+          }
+        )
         .join("\n");
 
       content = content ? `${content}\n${toolCallsStr}` : toolCallsStr;

@@ -305,6 +305,11 @@ def _prepare_parameters(
                     "additionalProperties": False,
                 }
 
+    # Strict schemas require every property to be listed as required. Keys that
+    # are not in the rubric are scored without the LLM, so only the properties
+    # added above appear here.
+    json_schema["required"] = list(json_schema["properties"].keys())
+
     for raw_key, value in reference_outputs.items():
         if use_list_reducer:
             key = raw_key[: raw_key.rfind("_")]

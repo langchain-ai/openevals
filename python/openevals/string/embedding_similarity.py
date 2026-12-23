@@ -13,6 +13,12 @@ from typing import Any
 def _handle_embedding_outputs(
     algorithm: str, received_embedding: list[float], expected_embedding: list[float]
 ) -> float:
+    if len(received_embedding) != len(expected_embedding):
+        raise ValueError(
+            "Embeddings must have the same dimension, "
+            f"got {len(received_embedding)} and {len(expected_embedding)}"
+        )
+
     def dot_product(v1, v2):
         return sum(a * b for a, b in zip(v1, v2))
 

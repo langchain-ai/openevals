@@ -1,9 +1,21 @@
+from unittest.mock import patch
+
 from openevals.string.embedding_similarity import (
     create_embedding_similarity_evaluator,
     create_async_embedding_similarity_evaluator,
 )
 from langsmith import Client
 import pytest
+
+
+@pytest.mark.parametrize("algorithm", ["cosine", "dot_product"])
+@pytest.mark.parametrize("vectors", [([1], [1, 2]), ([1, 2], [1])])
+def test_mismatched_dimensions(algorithm, vectors):
+    with patch("openevals.string.embedding_similarity.init_embeddings") as init:
+        init.return_value.embed_query.side_effect = vectors
+        evaluator = create_embedding_similarity_evaluator(algorithm=algorithm)
+        with pytest.raises(ValueError, match="same dimension"):
+            evaluator(outputs="first", reference_outputs="second")
 
 
 @pytest.mark.langsmith

@@ -9,6 +9,12 @@ const handleEmbeddingOutputs = (
   receivedEmbedding: number[],
   expectedEmbedding: number[]
 ): number => {
+  if (receivedEmbedding.length !== expectedEmbedding.length) {
+    throw new Error(
+      `Embeddings must have the same dimension, got ${receivedEmbedding.length} and ${expectedEmbedding.length}`
+    );
+  }
+
   const dotProduct = (v1: number[], v2: number[]): number =>
     v1.reduce((sum, a, i) => sum + a * v2[i], 0);
 

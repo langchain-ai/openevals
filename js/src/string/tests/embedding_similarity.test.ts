@@ -1,8 +1,30 @@
 import * as ls from "langsmith/vitest";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
+import { FakeEmbeddings } from "@langchain/core/utils/testing";
 import { OpenAIEmbeddings } from "@langchain/openai";
 
 import { createEmbeddingSimilarityEvaluator } from "../embedding_similarity.js";
+
+it.each(["cosine", "dot_product"] as const)(
+  "rejects mismatched dimensions in both orders for %s",
+  async (algorithm) => {
+    const embeddings = new FakeEmbeddings();
+    embeddings.embedQuery = async (text) => (text === "short" ? [1] : [1, 2]);
+    const evaluate = createEmbeddingSimilarityEvaluator({
+      embeddings,
+      algorithm,
+    });
+
+    for (const [outputs, referenceOutputs] of [
+      ["short", "long"],
+      ["long", "short"],
+    ]) {
+      await expect(evaluate({ outputs, referenceOutputs })).rejects.toThrow(
+        /same dimension/
+      );
+    }
+  }
+);
 
 ls.describe("Embedding Similarity Tests", () => {
   ls.test(

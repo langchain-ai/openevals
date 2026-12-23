@@ -2638,7 +2638,7 @@ Trajectories should be formatted as lists of [OpenAI-style messages](https://pla
 
 Use `trajectory_match_mode="ordered_superset"` in Python or `trajectoryMatchMode: "ordered_superset"` in TypeScript to check a workflow that can take extra steps. For example, a reference can require an assistant message that requests a quote approval check followed by a separate assistant message that requests sending the quote. An extra account lookup between those two messages is allowed. Reversing the only two required steps, or placing both calls in the same message, fails the match.
 
-Each reference assistant message with tool calls must match a distinct output assistant message with the same tool calls, in the same message sequence. Parallel calls within one message can match in any order, using the configured tool argument matchers. Other messages are ignored. The reference must contain at least one assistant message with tool calls. This checks recorded calls. Use separate assertions for tool results, prior or repeated disallowed actions, and the final state.
+Each reference assistant message with tool calls must match a distinct output assistant message with the same tool calls, in the same message sequence. Parallel calls within one message can match in any order when arguments are compared exactly. With a looser argument matcher, their order can still change the result if one call satisfies more than one reference call; the other modes share this behavior. Other messages are ignored. The reference must contain at least one assistant message with tool calls. This checks recorded calls. Use separate assertions for tool results, prior or repeated disallowed actions, and the final state.
 
 #### Strict match
 

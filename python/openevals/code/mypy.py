@@ -1,5 +1,5 @@
 import asyncio
-import json
+import re
 import subprocess
 import tempfile
 import os
@@ -15,19 +15,29 @@ from openevals.types import SimpleEvaluator, SimpleAsyncEvaluator
 from langchain_core.language_models.chat_models import BaseChatModel
 
 
-def _parse_mypy_output(stdout: bytes) -> Tuple[bool, str]:
-    try:
-        # Parse the output - mypy gives line-by-line error messages
-        errors = []
-        for line in stdout.decode().split("\n"):
-            line_components = line.strip().split(":")
-            if len(line_components) > 2 and line_components[0].endswith(".py"):
-                display_line = ":".join(["python_file.py", *line_components])
-                errors.append(display_line)
-        score = len(errors) == 0
-        return (score, "\n".join(errors))
-    except json.JSONDecodeError:
-        return (False, f"Failed to parse Mypy output: {stdout.decode()}")
+_MYPY_PY_LINE_RE = re.compile(r"^(?:[A-Za-z]:)?[^\r\n:]*\.py:(.+)$")
+
+
+def _parse_mypy_output(
+    stdout: bytes,
+    stderr: bytes = b"",
+    returncode: int = 0,
+) -> Tuple[bool, str]:
+    # Parse mypy line-by-line diagnostics, including Windows drive-letter paths (e.g. C:\...\tmp.py:1: ...)
+    stdout_text = stdout.decode(errors="replace")
+    stderr_text = stderr.decode(errors="replace")
+    errors = []
+    for line in stdout_text.splitlines():
+        stripped = line.strip()
+        match = _MYPY_PY_LINE_RE.match(stripped)
+        if match:
+            errors.append(f"python_file.py:{stripped}")
+    if errors:
+        return (False, "\n".join(errors))
+    if returncode != 0:
+        detail = stderr_text.strip() or stdout_text.strip() or f"mypy exited with status {returncode}"
+        return (False, detail)
+    return (True, "")
 
 
 def _analyze_with_mypy(
@@ -50,7 +60,11 @@ def _analyze_with_mypy(
             ],
             capture_output=True,
         )
-        return _parse_mypy_output(result.stdout)  # type: ignore
+        return _parse_mypy_output(
+            result.stdout,
+            stderr=result.stderr,
+            returncode=result.returncode,
+        )
 
     finally:
         # Clean up
@@ -76,9 +90,13 @@ async def _analyze_with_mypy_async(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await process.communicate()
+        stdout, stderr = await process.communicate()
 
-        return _parse_mypy_output(stdout)  # type: ignore
+        return _parse_mypy_output(
+            stdout,
+            stderr=stderr,
+            returncode=process.returncode or 0,
+        )
 
     finally:
         # Clean up

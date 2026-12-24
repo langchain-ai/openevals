@@ -728,3 +728,49 @@ def test_error_no_rubric():
 def test_error_no_model():
     with pytest.raises(ValueError):
         create_json_match_evaluator(rubric={"a": "foo"})
+
+
+def _prepare_schema(**kwargs):
+    from openevals.json.match import _prepare_parameters
+
+    return _prepare_parameters(
+        exclude_keys=kwargs.pop("exclude_keys", []),
+        use_reasoning=kwargs.pop("use_reasoning", False),
+        list_match_mode=kwargs.pop("list_match_mode", "same_elements"),
+        **kwargs,
+    )[2]
+
+
+@pytest.mark.parametrize("use_reasoning", [False, True])
+def test_rubric_schema_requires_all_properties(use_reasoning):
+    schema = _prepare_schema(
+        outputs={"a": "Mango", "b": 2},
+        reference_outputs={"a": "Banana", "b": 2},
+        rubric={"a": "Does the answer name a fruit?"},
+        use_reasoning=use_reasoning,
+    )
+
+    assert set(schema["properties"]) == {"a"}
+    assert schema["required"] == ["a"]
+
+
+def test_rubric_schema_requires_list_item_properties():
+    schema = _prepare_schema(
+        outputs=[{"a": "Mango"}, {"a": "Kiwi"}],
+        reference_outputs=[{"a": "Banana"}, {"a": "Kiwi"}],
+        rubric={"a": "Does the answer name a fruit?"},
+    )
+
+    assert set(schema["properties"]) == {"a_0", "a_1"}
+    assert sorted(schema["required"]) == ["a_0", "a_1"]
+
+
+def test_schema_without_rubric_has_no_required_properties():
+    schema = _prepare_schema(
+        outputs={"a": 1},
+        reference_outputs={"a": 1},
+        rubric={},
+    )
+
+    assert schema["properties"] == {}
+    assert schema["required"] == []

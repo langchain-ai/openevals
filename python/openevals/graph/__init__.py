@@ -48,7 +48,88 @@ class _Ref:
 
 Run, Thread, Trajectory = _Ref("run"), _Ref("thread"), _Ref("trajectory")
 Example = _Ref("example")
+_CONTEXT_MARKERS = (Run, Thread, Trajectory, Example)
 _CONTEXT_NAMES = {"run", "thread", "trajectory", "example", "ctx"}
+
+
+def _is_context_marker(obj: Any) -> bool:
+    return any(obj is marker for marker in _CONTEXT_MARKERS)
+
+
+def _annotation_root_names(fn: Callable[..., Any]) -> set[str]:
+    roots: set[str] = set()
+    for param in inspect.signature(fn).parameters.values():
+        if param.default is not param.empty or not isinstance(param.annotation, str):
+            continue
+        expr = param.annotation.strip()
+        if not expr:
+            continue
+        parts = expr.split(".")
+        if all(part.isidentifier() for part in parts):
+            roots.add(parts[0])
+    return roots
+
+
+def _capture_local_namespace(fn: Callable[..., Any]) -> dict[str, Any]:
+    roots = _annotation_root_names(fn)
+    if not roots:
+        return {}
+    ns: dict[str, Any] = {}
+    closure = getattr(fn, "__closure__", None)
+    code = getattr(fn, "__code__", None)
+    if closure and code:
+        for name, cell in zip(code.co_freevars, closure):
+            if name not in roots:
+                continue
+            try:
+                ns[name] = cell.cell_contents
+            except ValueError:
+                pass
+    fn_globals = getattr(fn, "__globals__", None)
+    frame = inspect.currentframe()
+    try:
+        module_globals = globals()
+        while frame is not None and frame.f_globals is module_globals:
+            frame = frame.f_back
+        if (
+            frame is not None
+            and fn_globals is not None
+            and frame.f_globals is fn_globals
+            and frame.f_locals is not frame.f_globals
+        ):
+            for key in roots:
+                if key not in ns and key in frame.f_locals:
+                    ns[key] = frame.f_locals[key]
+    finally:
+        del frame
+    return ns
+
+
+def _resolve_context_marker(
+    annotation: Any,
+    namespaces: tuple[dict[str, Any], ...],
+) -> _Ref | None:
+    if _is_context_marker(annotation):
+        return annotation
+    if not isinstance(annotation, str):
+        return None
+    expr = annotation.strip()
+    if not expr:
+        return None
+    parts = expr.split(".")
+    if not all(part.isidentifier() for part in parts):
+        return None
+    for namespace in namespaces:
+        if parts[0] not in namespace:
+            continue
+        obj = namespace[parts[0]]
+        for attr in parts[1:]:
+            try:
+                obj = getattr(obj, attr)
+            except AttributeError:
+                return None
+        return obj if _is_context_marker(obj) else None
+    return None
 
 
 class _Mapping(dict):
@@ -107,19 +188,23 @@ class _Node:
 class _CodeNode(_Node):
     def __init__(self, fn: Callable[..., Any]) -> None:
         self._fn, self._inputs, self._name = fn, {}, fn.__name__
+        self._local_ns = _capture_local_namespace(fn)
 
     def _sources(self):
+        fn_globals = getattr(self._fn, "__globals__", {})
+        namespaces = (self._local_ns, fn_globals) if self._local_ns else (fn_globals,)
         for name, param in inspect.signature(self._fn).parameters.items():
             # Parameters with defaults are options; Python fills them in.
             if param.default is not param.empty:
                 continue
-            if param.annotation in (Run, Thread, Trajectory, Example):
-                yield name, param.annotation._root
+            marker = _resolve_context_marker(param.annotation, namespaces)
+            if marker is not None:
+                yield name, marker._root
             elif name in _CONTEXT_NAMES:
                 yield name, name
             else:
                 # A parameter named after another node reads that node's outputs.
-                yield name, self._fn.__globals__.get(name, name)
+                yield name, fn_globals.get(name, name)
 
     def _values(self, ctx: Any, results: dict) -> dict:
         return {

@@ -142,13 +142,31 @@ def _is_trajectory_superset(
 
 
 def _exact_match(tool_call: dict, reference_tool_call: dict) -> bool:
-    return tool_call == reference_tool_call
+    return _json_values_equal(tool_call, reference_tool_call)
+
+
+def _json_values_equal(value: object, reference_value: object) -> bool:
+    # Python considers True == 1 and False == 0, but these are distinct JSON values.
+    if isinstance(value, bool) or isinstance(reference_value, bool):
+        return type(value) is type(reference_value) and value == reference_value
+    if isinstance(value, dict) and isinstance(reference_value, dict):
+        return value.keys() == reference_value.keys() and all(
+            _json_values_equal(item, reference_value[key])
+            for key, item in value.items()
+        )
+    if isinstance(value, list) and isinstance(reference_value, list):
+        return len(value) == len(reference_value) and all(
+            _json_values_equal(item, reference_item)
+            for item, reference_item in zip(value, reference_value)
+        )
+    return value == reference_value
 
 
 def _subset_match(tool_call: dict, reference_tool_call: dict) -> bool:
     # Every key-value pair in tool_call must exist in reference_tool_call
     return all(
-        key in reference_tool_call and reference_tool_call[key] == value
+        key in reference_tool_call
+        and _json_values_equal(value, reference_tool_call[key])
         for key, value in tool_call.items()
     )
 
@@ -156,7 +174,7 @@ def _subset_match(tool_call: dict, reference_tool_call: dict) -> bool:
 def _superset_match(tool_call: dict, reference_tool_call: dict) -> bool:
     # Every key-value pair in reference_tool_call must exist in tool_call
     return all(
-        key in tool_call and tool_call[key] == value
+        key in tool_call and _json_values_equal(tool_call[key], value)
         for key, value in reference_tool_call.items()
     )
 
@@ -196,7 +214,7 @@ def _get_partial_matcher_on_keys(keys: list[str]) -> Callable[[dict, dict], bool
             if (
                 output_value is missing
                 or reference_value is missing
-                or output_value != reference_value
+                or not _json_values_equal(output_value, reference_value)
             ):
                 return False
         return True

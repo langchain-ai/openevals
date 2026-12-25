@@ -40,8 +40,11 @@ export async function _scorer(params: {
       return false;
     }
 
-    const outputHasToolCalls = output.tool_calls != null;
-    const referenceHasToolCalls = referenceOutput.tool_calls != null;
+    const outputHasToolCalls =
+      Array.isArray(output.tool_calls) && output.tool_calls.length > 0;
+    const referenceHasToolCalls =
+      Array.isArray(referenceOutput.tool_calls) &&
+      referenceOutput.tool_calls.length > 0;
 
     if (outputHasToolCalls !== referenceHasToolCalls) {
       return false;

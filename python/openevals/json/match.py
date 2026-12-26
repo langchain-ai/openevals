@@ -65,6 +65,35 @@ def _validate_parameters(
         )
 
 
+def _complete_matches(
+    required: list[dict],
+    candidates: list[dict],
+    exclude_keys: list[str],
+    rubric: Dict[str, str],
+) -> Dict[int, int]:
+    """Only override greedy scoring if every required record has a distinct match."""
+    if len(required) > len(candidates):
+        return {}
+
+    def comparable(item: dict) -> dict:
+        return {
+            k: v for k, v in item.items() if k not in exclude_keys and k not in rubric
+        }
+
+    available = {i: comparable(item) for i, item in enumerate(candidates)}
+    matches = {}
+    for i, item in enumerate(required):
+        target = comparable(item)
+        for j, candidate in available.items():
+            if candidate == target:
+                matches[i] = j
+                break
+        else:
+            return {}
+        del available[matches[i]]
+    return matches
+
+
 def _prepare_parameters(
     *,
     outputs: Any,
@@ -119,11 +148,14 @@ def _prepare_parameters(
 
         elif list_match_mode == "superset":
             # Match each reference output to the best matching output
-            available_outputs = list(range(len(outputs)))
+            exact_matches = _complete_matches(
+                reference_outputs, outputs, exclude_keys, rubric
+            )
+            available_outputs = [] if exact_matches else list(range(len(outputs)))
             matched_references = set()
 
             for i, ref_item in enumerate(reference_outputs):
-                best_match_idx = None
+                best_match_idx = exact_matches.get(i)
                 best_match_score = -1
 
                 # Try each available output item
@@ -154,7 +186,8 @@ def _prepare_parameters(
                         reference_outputs_to_use[f"{key}_{i}"] = value
 
                     # Remove the used output from available options
-                    available_outputs.remove(best_match_idx)
+                    if i not in exact_matches:
+                        available_outputs.remove(best_match_idx)
                     matched_references.add(i)
                 else:
                     # There were extra reference items
@@ -171,35 +204,13 @@ def _prepare_parameters(
             available_references = list(range(len(reference_outputs)))
             matched_outputs = set()
 
-            exact_matches: Dict[int, int] = {}
-            if list_match_mode == "same_elements":
-                # Detect a full multiset match before applying the score-based
-                # greedy matching below. This keeps reordered records from
-                # consuming a partial match that leaves another exact pair
-                # impossible to form without changing partial-match scoring.
-                candidate_matches: Dict[int, int] = {}
-                candidate_references = list(available_references)
-                for i, output_item in enumerate(outputs):
-                    output_item_for_match = {
-                        key: value
-                        for key, value in output_item.items()
-                        if key not in exclude_keys and key not in rubric
-                    }
-                    for ref_idx in candidate_references:
-                        reference_item_for_match = {
-                            key: value
-                            for key, value in reference_outputs[ref_idx].items()
-                            if key not in exclude_keys and key not in rubric
-                        }
-                        if output_item_for_match == reference_item_for_match:
-                            candidate_matches[i] = ref_idx
-                            candidate_references.remove(ref_idx)
-                            break
-                if len(candidate_matches) == len(outputs) and len(outputs) == len(
-                    reference_outputs
-                ):
-                    exact_matches = candidate_matches
-                    available_references = candidate_references
+            exact_matches = {}
+            if list_match_mode == "subset" or len(outputs) == len(reference_outputs):
+                exact_matches = _complete_matches(
+                    outputs, reference_outputs, exclude_keys, rubric
+                )
+                if exact_matches:
+                    available_references = []
 
             for i, output_item in enumerate(outputs):
                 if i in exact_matches:

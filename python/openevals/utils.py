@@ -436,7 +436,8 @@ def _chat_completion_messages_to_string(messages: list[ChatCompletionMessage]) -
         if message.get("tool_calls", None):
             tool_calls_str = "\n".join(
                 f"<tool_call>\n"
-                f"<name>{call.get('function', {}).get('name', '')}</name>\n"
+                + (f"<id>{call.get('id')}</id>\n" if call.get("id") else "")
+                + f"<name>{call.get('function', {}).get('name', '')}</name>\n"
                 f"<arguments>{call.get('function', {}).get('arguments', '')}</arguments>\n"
                 f"</tool_call>"
                 for call in tool_calls

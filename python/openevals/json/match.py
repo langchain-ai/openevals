@@ -266,6 +266,8 @@ def _prepare_parameters(
         outputs = outputs_to_use
         reference_outputs = reference_outputs_to_use
 
+    # A missing key scores zero only when present on the other side.
+    # For lists, reduce each key over those records where it occurs.
     for raw_key, value in outputs.items():
         if use_list_reducer:
             key = raw_key[: raw_key.rfind("_")]
@@ -676,23 +678,6 @@ def create_json_match_evaluator(
 
                     # Aggregate across list items if needed
                     if use_list_reducer and len(raw_keys) > 1:
-                        # Fill in missing indices with 0 scores
-                        # Determine total number of list items from all scores
-                        all_indices = set()
-                        for key in scores.keys():
-                            if "_" in key:
-                                idx = key[key.rfind("_") + 1 :]
-                                try:
-                                    all_indices.add(int(idx))
-                                except ValueError:
-                                    pass
-
-                        # Add 0 scores for missing indices
-                        for idx in all_indices:
-                            expected_key = f"{base_key}_{idx}"
-                            if expected_key not in all_key_scores:
-                                all_key_scores[expected_key] = 0
-
                         aggregated = _aggregate_results(
                             score_key="json_match",
                             scores=all_key_scores,
@@ -721,22 +706,6 @@ def create_json_match_evaluator(
 
                     # Aggregate across list items if needed
                     if use_list_reducer and len(raw_keys) > 1:
-                        # Fill in missing indices with 0 scores
-                        all_indices = set()
-                        for key in scores.keys():
-                            if "_" in key:
-                                idx = key[key.rfind("_") + 1 :]
-                                try:
-                                    all_indices.add(int(idx))
-                                except ValueError:
-                                    pass
-
-                        # Add 0 scores for missing indices
-                        for idx in all_indices:
-                            expected_key = f"{base_key}_{idx}"
-                            if expected_key not in key_scores:
-                                key_scores[expected_key] = 0
-
                         aggregated = _aggregate_results(
                             score_key="json_match",
                             scores=key_scores,
@@ -1016,23 +985,6 @@ def create_async_json_match_evaluator(
 
                     # Aggregate across list items if needed
                     if use_list_reducer and len(raw_keys) > 1:
-                        # Fill in missing indices with 0 scores
-                        # Determine total number of list items from all scores
-                        all_indices = set()
-                        for key in scores.keys():
-                            if "_" in key:
-                                idx = key[key.rfind("_") + 1 :]
-                                try:
-                                    all_indices.add(int(idx))
-                                except ValueError:
-                                    pass
-
-                        # Add 0 scores for missing indices
-                        for idx in all_indices:
-                            expected_key = f"{base_key}_{idx}"
-                            if expected_key not in all_key_scores:
-                                all_key_scores[expected_key] = 0
-
                         aggregated = _aggregate_results(
                             score_key="json_match",
                             scores=all_key_scores,

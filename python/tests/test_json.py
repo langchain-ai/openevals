@@ -774,3 +774,27 @@ def test_schema_without_rubric_has_no_required_properties():
 
     assert schema["properties"] == {}
     assert schema["required"] == []
+
+
+@pytest.mark.parametrize(
+    "list_match_mode", ["same_elements", "ordered", "subset", "superset"]
+)
+@pytest.mark.parametrize("use_reasoning", [False, True])
+def test_schema_required_skips_excluded_and_missing_keys(
+    list_match_mode, use_reasoning
+):
+    schema = _prepare_schema(
+        outputs=[{"a": 1, "b": 2, "x": 0}, {"a": 2, "b": 3, "x": 1}],
+        reference_outputs=[{"a": 1, "b": 2, "x": 0}, {"a": 2, "x": 1}],
+        rubric={
+            "a": "Names the value",
+            "b": "Names the value",
+            "x": "Ignored because it is excluded",
+            "z": "Absent from the outputs",
+        },
+        exclude_keys=["x"],
+        list_match_mode=list_match_mode,
+        use_reasoning=use_reasoning,
+    )
+
+    assert sorted(schema["required"]) == ["a_0", "a_1", "b_0"]

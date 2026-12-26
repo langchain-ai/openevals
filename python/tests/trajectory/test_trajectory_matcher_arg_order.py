@@ -53,6 +53,28 @@ def test_custom_matcher_receives_output_args_first(trajectory_match_mode):
     )
 
 
+@pytest.mark.parametrize(
+    "trajectory_match_mode", ["strict", "unordered", "subset", "superset"]
+)
+@pytest.mark.parametrize(
+    ("overridden_tool", "expected_score"),
+    [("get_flight_info", True), ("lookup_policy", False)],
+)
+def test_empty_field_override_applies_only_to_selected_tool(
+    trajectory_match_mode, overridden_tool, expected_score
+):
+    evaluator = create_trajectory_match_evaluator(
+        trajectory_match_mode=trajectory_match_mode,
+        tool_args_match_overrides={overridden_tool: []},
+    )
+    result = evaluator(
+        outputs=_trajectory({"flight_no": "LX0112", "timezone": "UTC"}),
+        reference_outputs=_trajectory({"flight_no": "LX0112", "timezone": "local"}),
+    )
+
+    assert result["score"] is expected_score
+
+
 @pytest.mark.parametrize("trajectory_match_mode", ["unordered", "subset", "superset"])
 def test_subset_tool_args_mode_is_consistent_across_trajectory_modes(
     trajectory_match_mode,

@@ -210,10 +210,13 @@ def _get_matcher_for_tool_name(
     tool_args_match_overrides: Optional[ToolArgsMatchOverrides],
 ) -> Callable[[dict, dict], bool]:
     matcher = _get_matcher_for_comparison_mode(tool_args_match_mode)
-    if tool_args_match_overrides is not None and tool_args_match_overrides.get(
-        tool_call_name, False
-    ):
-        override = tool_args_match_overrides.get(tool_call_name)
+    override = (
+        tool_args_match_overrides.get(tool_call_name)
+        if tool_args_match_overrides is not None
+        else None
+    )
+    # An empty field list is still an explicit override.
+    if override or isinstance(override, list):
         if isinstance(override, str):
             matcher = _get_matcher_for_comparison_mode(override)
         elif callable(override):

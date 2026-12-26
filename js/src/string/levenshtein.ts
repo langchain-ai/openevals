@@ -16,40 +16,29 @@ function scorer(outputs: unknown, referenceOutputs: unknown): number {
       ? referenceOutputs
       : JSON.stringify(referenceOutputs);
 
-  // Create a matrix of size (m+1)x(n+1) where m and n are the string lengths
-  const m = outputStr.length;
-  const n = referenceStr.length;
-  const dp: number[][] = Array(m + 1)
-    .fill(null)
-    .map(() => Array(n + 1).fill(0));
+  // Keep the shorter string on the stored row. Index by UTF-16 code
+  // units as before, so the distance and its denominator use the same unit.
+  const [longer, shorter] =
+    outputStr.length >= referenceStr.length
+      ? [outputStr, referenceStr]
+      : [referenceStr, outputStr];
+  if (longer === shorter) return 1;
+  if (!shorter.length) return 0;
 
-  // Initialize first row and column
-  for (let i = 0; i <= m; i++) {
-    dp[i][0] = i;
-  }
-  for (let j = 0; j <= n; j++) {
-    dp[0][j] = j;
-  }
-
-  // Fill the matrix
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (outputStr[i - 1] === referenceStr[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1];
-      } else {
-        dp[i][j] = Math.min(
-          dp[i - 1][j] + 1, // deletion
-          dp[i][j - 1] + 1, // insertion
-          dp[i - 1][j - 1] + 1 // substitution
-        );
-      }
+  const row = Array.from({ length: shorter.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= longer.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= shorter.length; j++) {
+      const above = row[j];
+      row[j] =
+        longer[i - 1] === shorter[j - 1]
+          ? diagonal
+          : 1 + Math.min(above, row[j - 1], diagonal);
+      diagonal = above;
     }
   }
-
-  // Calculate the distance and normalize it to a score between 0 and 1
-  const distance = dp[m][n];
-  const maxLength = Math.max(m, n);
-  return maxLength > 0 ? 1.0 - distance / maxLength : 1.0;
+  return 1 - row[shorter.length] / longer.length;
 }
 
 /**

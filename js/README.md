@@ -155,6 +155,7 @@ See the [LLM-as-judge](#llm-as-judge) section for more information on how to cus
 
   </details>
 
+  - [Graph evaluators](#graph-evaluators)
   - [Creating your own](#creating-your-own)
     - [Evaluator interface](#evaluator-interface)
     - [Logging to LangSmith](#logging-to-langsmith)
@@ -2008,6 +2009,56 @@ console.log(result);
     score: 0.9147273943905653,
 }
 ```
+
+## Graph evaluators
+
+> [!NOTE]
+> Experimental. The API may change.
+
+`openevals/graph` builds one evaluator out of smaller steps: code nodes for deterministic checks and LLM nodes for judgments. Each node reads paths into the evaluator context or the outputs of other nodes, and runs after the nodes it reads. Each node is its own step in the LangSmith trace.
+
+```ts
+import { createGraphEvaluator, llmNode, node, ref } from "openevals/graph";
+
+const answer = node(
+  { name: "answer", inputs: { answer: ref.run.outputs.answer } },
+  ({ answer }) => ({ text: String(answer ?? "").trim() })
+);
+
+const correct = llmNode({
+  name: "correct",
+  description: "Judges the answer against the reference",
+  model: "openai:gpt-4.1-mini",
+  prompt: "Question: {{question}}\nReference: {{reference}}\nAnswer: {{answer}}\nScore the answer from 0 to 1.",
+  inputs: {
+    question: ref.run.inputs.question,
+    reference: ref.example.outputs.answer,
+    answer: answer.outputs.text,
+  },
+});
+
+const entry = node(
+  { name: "entry", inputs: { answer, correct } },
+  ({ answer, correct }) =>
+    answer.text === ""
+      ? { score: 0, comment: "No answer" }
+      : { score: correct.score }
+);
+
+const evaluator = createGraphEvaluator({ nodes: [answer, correct, entry], entry });
+
+// A LangSmith code evaluator
+export async function evaluate(ctx) {
+  return evaluator(ctx);
+}
+```
+
+- `node({ name, description?, inputs }, fn)` is a code node. `fn` receives one object with a value for each key in `inputs`.
+- `llmNode({ name, description?, model, prompt, inputs, outputSchema? })` asks a chat model for structured output. `{{key}}` in the prompt is replaced with input `key`. Without `outputSchema` it returns `{ score: number }`; with a Zod schema, its outputs are typed from the schema.
+- An input is a path into the context (`ref.run`, `ref.example`, `ref.thread`, `ref.trajectory`, or `ref` for all of it), a path into another node's outputs (`correct.outputs.score`), or another node (its whole outputs).
+- The evaluator takes the `ctx` LangSmith passes to `evaluate(ctx)`, which also works with `evaluate()` from `langsmith/evaluation`. From `performEval(run, example)`, call `evaluator({ run, example })`. `runGraph(nodes, ctx)` returns every node's outputs, for debugging.
+
+Keep each node a top-level `const` with a literal `name` and `inputs`, and list the nodes in a literal `nodes` array. Tools that draw the graph read it from the source without running it.
 
 ## Creating your own
 

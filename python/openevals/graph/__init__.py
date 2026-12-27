@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import json
+import os
 import re
+import tempfile
 from types import SimpleNamespace
 from typing import Any, Callable, Optional, Union
 
@@ -19,6 +22,7 @@ __all__ = [
     "node",
     "LLM",
     "DecisionModel",
+    "Agent",
     "Noul",
     "Score",
     "Choice",
@@ -168,9 +172,7 @@ class LLM(_Node):
             prompt = [("user", prompt)]
         return [{"role": role, "content": fill(text)} for role, text in prompt]
 
-    def _run(self, values: dict) -> Any:
-        from langchain.chat_models import init_chat_model
-
+    def _schema(self) -> Any:
         schema = self._output_schema or {
             "title": "result",
             "type": "object",
@@ -179,9 +181,14 @@ class LLM(_Node):
         }
         if isinstance(schema, dict):
             schema = {"title": "result", **schema}
+        return schema
+
+    def _run(self, values: dict) -> Any:
+        from langchain.chat_models import init_chat_model
+
         result = (
             init_chat_model(self._model)
-            .with_structured_output(schema)
+            .with_structured_output(self._schema())
             .invoke(self._messages(values))
         )
         # A Pydantic schema gives a model instance; TypedDicts and dicts give a dict.
@@ -245,6 +252,130 @@ class DecisionModel(_Node):
             {"state": state, "questions": self._questions}
         )
         return {key: getattr(a, a.type) for key, a in response.answers.items()}
+
+
+class Agent(LLM):
+    """An LLM judge that runs as a deep agent, with tools and a workspace.
+
+    Takes the same `model`, `prompt`, `inputs`, `output_schema`, and
+    `feedback_key` as `LLM`, and adds nothing to the prompt. Inputs named as
+    `{{name}}` placeholders are filled into the prompt; every other input is a
+    file at `inputs/<name>` in the agent's workspace (text as is, anything else
+    as JSON), for the prompt to point the agent at. `model` can also be a chat
+    model instance.
+
+    `workspace="shell"` makes the workspace a temporary directory and gives the
+    agent a shell that starts in it, so it can run code it is judging. Commands
+    run on the machine that runs the evaluator, so use it only where that is
+    isolated, such as LangSmith's sandboxed code evaluators.
+
+    `max_steps` caps the agent's model calls. Needs `deepagents`:
+    `pip install "openevals[agent]"`.
+
+    ```python
+    judge = Agent(
+        model="anthropic:claude-sonnet-5-5",
+        prompt="Read inputs/messages. Did the agent's tool calls do what the user asked?",
+        inputs={"messages": Run.outputs.messages},
+    )
+    ```
+    """
+
+    _run_type = "chain"
+
+    def __init__(
+        self,
+        *,
+        model: Union[str, Any],
+        prompt: Union[str, list[tuple[str, str]]],
+        inputs: Optional[dict[str, _Ref]] = None,
+        output_schema: Optional[Any] = None,
+        feedback_key: str = "score",
+        tools: Optional[list[Any]] = None,
+        workspace: str = "memory",
+        max_steps: int = 25,
+        name: str = "Agent",
+        **_: Any,
+    ) -> None:
+        if workspace not in ("memory", "shell"):
+            raise ValueError('workspace must be "memory" or "shell"')
+        super().__init__(
+            model=model,
+            prompt=prompt,
+            inputs=inputs,
+            output_schema=output_schema,
+            feedback_key=feedback_key,
+            name=name,
+        )
+        self._tools, self._workspace = list(tools or []), workspace
+        self._max_steps = max_steps
+
+    def _files(self, values: dict) -> dict[str, str]:
+        prompt = (
+            self._prompt if isinstance(self._prompt, list) else [("", self._prompt)]
+        )
+        placeholders = {
+            m for _, text in prompt for m in re.findall(r"\{\{(\w+)\}\}", text)
+        }
+        return {
+            f"inputs/{key}": value
+            if isinstance(value, str)
+            else json.dumps(value, indent=2, default=str)
+            for key, value in values.items()
+            if key not in placeholders
+        }
+
+    def _run(self, values: dict) -> Any:
+        try:
+            from deepagents import create_deep_agent
+        except ImportError as e:
+            raise ImportError(
+                'Agent needs deepagents; install it with `pip install "openevals[agent]"`'
+            ) from e
+        if self._workspace == "shell":
+            with tempfile.TemporaryDirectory(prefix="openevals-agent-") as root:
+                return self._invoke(create_deep_agent, values, root)
+        return self._invoke(create_deep_agent, values, None)
+
+    def _invoke(self, create_deep_agent: Any, values: dict, root: Optional[str]) -> Any:
+        files = self._files(values)
+        kwargs: dict[str, Any] = {}
+        state: dict[str, Any] = {}
+        if root is not None:
+            from deepagents.backends import LocalShellBackend
+
+            for path, text in files.items():
+                os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(root, path), "w") as f:
+                    f.write(text)
+            # Real paths, so every path the file tools list also works in the shell.
+            kwargs["backend"] = LocalShellBackend(root_dir=root, virtual_mode=False)
+        elif files:
+            from deepagents.backends.utils import create_file_data
+
+            state["files"] = {f"/{p}": create_file_data(t) for p, t in files.items()}
+
+        messages = self._messages(values)
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        model = self._model
+        if isinstance(model, str):
+            from langchain.chat_models import init_chat_model
+
+            model = init_chat_model(model)
+        agent = create_deep_agent(
+            model=model,
+            tools=self._tools,
+            system_prompt=system or None,
+            # A bare schema lets langchain use the provider's native structured
+            # output; its tool strategy forces a tool choice some models reject.
+            response_format=self._schema(),
+            **kwargs,
+        )
+        result = agent.invoke(
+            {"messages": [m for m in messages if m["role"] != "system"], **state},
+            {"recursion_limit": 2 * self._max_steps + 1},
+        )["structured_response"]
+        return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
 
 class Graph:

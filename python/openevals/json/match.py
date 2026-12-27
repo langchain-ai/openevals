@@ -499,12 +499,14 @@ def create_json_match_evaluator(
             with outputs. If "ordered", matches elements by their index position.
 
     Returns:
-        A function that takes in outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
+        A function that compares outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
+        The optional `inputs` argument is accepted for compatibility with other evaluators and does not affect scoring.
     """
     _validate_parameters(judge=judge, model=model, rubric=rubric)
 
     def wrapped_evaluator(
         *,
+        inputs: Any = None,
         outputs: Any,
         reference_outputs: Any,
         **kwargs,
@@ -835,12 +837,14 @@ def create_async_json_match_evaluator(
             with outputs. If "ordered", matches elements by their index position.
 
     Returns:
-        A function that takes in outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
+        A function that compares outputs and reference_outputs and returns an EvaluatorResult or list of EvaluatorResults.
+        The optional `inputs` argument is accepted for compatibility with other evaluators and does not affect scoring.
     """
     _validate_parameters(judge=judge, model=model, rubric=rubric)
 
     async def wrapped_evaluator(
         *,
+        inputs: Any = None,
         outputs: Any,
         reference_outputs: Any,
         **kwargs,

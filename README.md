@@ -4087,7 +4087,7 @@ This prebuilt takes the following parameters:
 
 ### Multiple app messages per turn
 
-The app receives the latest user message. In both Python and TypeScript it can return a single message, an ordered list of messages, or a LangGraph-style object with a `messages` list. For example, the app can return a tool call, its result, and the assistant’s reply in one turn. The stopping condition, next simulated user, and final trajectory evaluators see all those messages in order. Messages with an ID already in the trajectory are skipped, so an app that returns its full message history can reuse the existing IDs.
+The app receives the latest user message. In both Python and TypeScript it can return a single message, an ordered list of messages, or a LangGraph-style object with a `messages` list. For example, the app can return a tool call, its result, and the assistant’s reply in one turn. The stopping condition, next simulated user, and final trajectory evaluators see all those messages in order. Messages with an ID already in the trajectory are skipped, so an app can return its full message history if every message keeps the same ID in each turn. A tool result without an ID is recognized by its `tool_call_id` and skipped if that call already has a result. Any other message without an ID is added again each time it is returned.
 
 ### Custom simulated users
 

@@ -487,6 +487,56 @@ describe("app response batches", () => {
     ]);
   });
 
+  test("replayed history keeps one result per call", async () => {
+    const history: (ChatCompletionMessage | AIMessage | ToolMessage)[] = [];
+    const users = ["First", "Second", "Third"];
+
+    const result = await runMultiturnSimulation({
+      app: ({ inputs }) => {
+        // Every turn uses the same call ID, and tool results have no message ID.
+        const turn = history.length / 4 + 1;
+        history.push(
+          inputs,
+          new AIMessage({
+            id: `call-${turn}`,
+            content: "",
+            tool_calls: [{ id: "approval", name: "check_approval", args: {} }],
+          }),
+          new ToolMessage({ content: "pending", tool_call_id: "approval" }),
+          new AIMessage({ id: `reply-${turn}`, content: `Reply ${turn}` })
+        );
+        return { messages: [...history] };
+      },
+      user: users,
+      maxTurns: 3,
+    });
+
+    expect(
+      result.trajectory.map(({ role, content }) => [role, content])
+    ).toEqual(
+      users.flatMap((user, i) => [
+        ["user", user],
+        ["assistant", ""],
+        ["tool", "pending"],
+        ["assistant", `Reply ${i + 1}`],
+      ])
+    );
+  });
+
+  test("a tool result without its call is kept", async () => {
+    const result = await runMultiturnSimulation({
+      app: () =>
+        new ToolMessage({ content: "pending", tool_call_id: "approval" }),
+      user: ["First"],
+      maxTurns: 1,
+    });
+
+    expect(result.trajectory.map(({ content }) => content)).toEqual([
+      "First",
+      "pending",
+    ]);
+  });
+
   test("empty batches consume one turn and single messages remain supported", async () => {
     const result = await runMultiturnSimulation({
       app: ({ inputs }) =>

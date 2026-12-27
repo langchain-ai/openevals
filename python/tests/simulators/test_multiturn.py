@@ -491,6 +491,60 @@ async def test_app_response_batches_preserve_tool_exchange(use_async):
     assert result["evaluator_results"] == [{"key": "approval_evidence", "score": True}]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+async def test_replayed_history_keeps_one_result_per_call(use_async):
+    history = []
+
+    def app(inputs, *, thread_id):
+        # Every turn uses the same call ID, and tool results have no message ID.
+        turn = len(history) // 4 + 1
+        call = {"id": "approval", "name": "check_approval", "args": {}}
+        history.extend(
+            [
+                inputs,
+                AIMessage(content="", id=f"call-{turn}", tool_calls=[call]),
+                ToolMessage(content="pending", tool_call_id="approval"),
+                AIMessage(content=f"Reply {turn}", id=f"reply-{turn}"),
+            ]
+        )
+        return {"messages": list(history)}
+
+    async def async_app(*args, **kwargs):
+        return app(*args, **kwargs)
+
+    users = ["First", "Second", "Third"]
+    if use_async:
+        result = await run_multiturn_simulation_async(
+            app=async_app, user=users, max_turns=3
+        )
+    else:
+        result = run_multiturn_simulation(app=app, user=users, max_turns=3)
+
+    assert [(m["role"], m["content"]) for m in result["trajectory"]] == [
+        message
+        for turn, user in enumerate(users, start=1)
+        for message in [
+            ("user", user),
+            ("assistant", ""),
+            ("tool", "pending"),
+            ("assistant", f"Reply {turn}"),
+        ]
+    ]
+
+
+def test_tool_result_without_its_call_is_kept():
+    def app(inputs, *, thread_id):
+        return ToolMessage(content="pending", tool_call_id="approval")
+
+    result = run_multiturn_simulation(app=app, user=["First"], max_turns=1)
+
+    assert [message["content"] for message in result["trajectory"]] == [
+        "First",
+        "pending",
+    ]
+
+
 @pytest.mark.parametrize("empty_batch", [[], ()], ids=["list", "tuple"])
 def test_empty_app_response_batch_consumes_one_turn(empty_batch):
     def app(inputs, *, thread_id):

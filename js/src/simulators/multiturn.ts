@@ -110,6 +110,26 @@ function _coerceAndAssignIdToMessage(
   return convertedMessage;
 }
 
+function _isAnswered(
+  trajectory: ChatCompletionMessage[],
+  toolCallId: unknown
+): boolean {
+  // Newest first: a provider may use the same call ID again in a later turn.
+  for (let i = trajectory.length - 1; i >= 0; i -= 1) {
+    const message = trajectory[i];
+    if (message.role === "tool" && message.tool_call_id === toolCallId) {
+      return true;
+    }
+    const { tool_calls: toolCalls } = message as {
+      tool_calls?: { id?: string }[];
+    };
+    if (toolCalls?.some(({ id }) => id === toolCallId)) {
+      return false;
+    }
+  }
+  return false;
+}
+
 function _trajectoryReducer(
   currentTrajectory: MultiturnSimulatorTrajectory | null,
   newUpdate: MultiturnAppResponse,
@@ -135,10 +155,6 @@ function _trajectoryReducer(
       _coerceAndAssignIdToMessage(msg)
     );
 
-    const coercedRight: ChatCompletionMessage[] = right.map((msg) =>
-      _coerceAndAssignIdToMessage(msg)
-    );
-
     // Merge
     const merged = [...coercedLeft];
     const mergedById: Record<string, number> = {};
@@ -148,8 +164,15 @@ function _trajectoryReducer(
       }
     });
 
-    for (const m of coercedRight) {
-      if (m.id && mergedById[m.id] === undefined) {
+    for (const msg of right) {
+      const converted = _convertToOpenAIMessage(msg);
+      // A tool result without an ID is a replay if its call has a result
+      const isReplay =
+        converted.role === "tool" &&
+        converted.id === undefined &&
+        _isAnswered(merged, converted.tool_call_id);
+      const m = _coerceAndAssignIdToMessage(converted);
+      if (!isReplay && m.id && mergedById[m.id] === undefined) {
         mergedById[m.id] = merged.length;
         merged.push(m);
       }

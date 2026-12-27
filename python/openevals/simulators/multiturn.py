@@ -79,6 +79,21 @@ def _coerce_and_assign_id_to_message(
     return converted_message
 
 
+def _is_answered(trajectory: list[ChatCompletionMessage], tool_call_id: Any) -> bool:
+    # Newest first: a provider may use the same call ID again in a later turn.
+    for message in reversed(trajectory):
+        if (
+            message.get("role") == "tool"
+            and message.get("tool_call_id") == tool_call_id
+        ):
+            return True
+        if any(
+            call.get("id") == tool_call_id for call in message.get("tool_calls") or []
+        ):
+            return False
+    return False
+
+
 def _trajectory_reducer(
     current_trajectory: Optional[dict],
     new_update: _MultiturnAppResponse,
@@ -99,14 +114,18 @@ def _trajectory_reducer(
         coerced_left: list[ChatCompletionMessage] = [
             m for m in [_coerce_and_assign_id_to_message(msg) for msg in left]
         ]
-        coerced_right: list[ChatCompletionMessage] = [
-            m for m in [_coerce_and_assign_id_to_message(msg) for msg in right]
-        ]
-
         # merge
         merged = coerced_left.copy()
         merged_by_id = {m.get("id"): i for i, m in enumerate(merged)}
-        for m in coerced_right:
+        for msg in right:
+            # A tool result without an ID is a replay if its call has a result
+            if (
+                msg.get("role") == "tool"  # type: ignore[union-attr]
+                and msg.get("id") is None  # type: ignore[union-attr]
+                and _is_answered(merged, msg.get("tool_call_id"))  # type: ignore[union-attr]
+            ):
+                continue
+            m = _coerce_and_assign_id_to_message(msg)
             if merged_by_id.get(m.get("id")) is None:
                 merged_by_id[m.get("id")] = len(merged)
                 merged.append(m)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import inspect
 import re
 from types import SimpleNamespace
@@ -48,7 +49,109 @@ class _Ref:
 
 Run, Thread, Trajectory = _Ref("run"), _Ref("thread"), _Ref("trajectory")
 Example = _Ref("example")
+_CONTEXT_MARKERS = (Run, Thread, Trajectory, Example)
 _CONTEXT_NAMES = {"run", "thread", "trajectory", "example", "ctx"}
+
+
+def _context_marker(value: Any) -> _Ref | None:
+    for marker in _CONTEXT_MARKERS:
+        if value is marker:
+            return marker
+    return None
+
+
+def _annotation_path(annotation: str) -> list[str] | None:
+    try:
+        expr = ast.parse(annotation.strip(), mode="eval").body
+    except SyntaxError:
+        return None
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        try:
+            expr = ast.parse(expr.value.strip(), mode="eval").body
+        except SyntaxError:
+            return None
+    parts: list[str] = []
+    while isinstance(expr, ast.Attribute):
+        parts.append(expr.attr)
+        expr = expr.value
+    if not isinstance(expr, ast.Name):
+        return None
+    parts.append(expr.id)
+    parts.reverse()
+    return parts
+
+
+def _annotation_roots(fn: Callable[..., Any]) -> set[str]:
+    names: set[str] = set()
+    for param in inspect.signature(fn).parameters.values():
+        if param.default is not param.empty or not isinstance(param.annotation, str):
+            continue
+        path = _annotation_path(param.annotation)
+        if path:
+            names.add(path[0])
+    return names
+
+
+def _match_scope(frame: Any, scope_qualname: str, scope_name: str) -> bool:
+    frame_qualname = getattr(frame.f_code, "co_qualname", None)
+    if frame_qualname is not None:
+        return frame_qualname == scope_qualname
+    return frame.f_code.co_name == scope_name
+
+
+def _enclosing_locals(fn: Callable[..., Any], names: set[str]) -> dict[str, Any]:
+    if not names:
+        return {}
+    target = inspect.unwrap(fn)
+    local_ns: dict[str, Any] = {}
+    code = getattr(target, "__code__", None)
+    fn_globals = getattr(target, "__globals__", None)
+    qualname = getattr(target, "__qualname__", "")
+    if code is not None and fn_globals is not None:
+        parts = qualname.split(".")[:-1]
+        expected = [
+            (".".join(parts[: i + 1]), parts[i])
+            for i in range(len(parts) - 1, -1, -1)
+            if parts[i] != "<locals>"
+        ]
+        frame = inspect.currentframe()
+        try:
+            idx = 0
+            frame = frame.f_back if frame is not None else None
+            while frame is not None and len(local_ns) < len(names):
+                if (
+                    frame.f_globals is fn_globals
+                    and frame.f_code.co_filename == code.co_filename
+                ):
+                    if not expected:
+                        if frame.f_code.co_name == "<module>":
+                            if frame.f_locals is not frame.f_globals:
+                                for name in names:
+                                    if name in frame.f_locals:
+                                        local_ns[name] = frame.f_locals[name]
+                            break
+                    else:
+                        for j in range(idx, len(expected)):
+                            if _match_scope(frame, *expected[j]):
+                                for name in names:
+                                    if name not in local_ns and name in frame.f_locals:
+                                        local_ns[name] = frame.f_locals[name]
+                                idx = j + 1
+                                break
+                        if idx >= len(expected):
+                            break
+                frame = frame.f_back
+        finally:
+            del frame
+    closure = getattr(target, "__closure__", None)
+    if code is not None and closure:
+        for var, cell in zip(code.co_freevars, closure):
+            if var in names and var not in local_ns:
+                try:
+                    local_ns[var] = cell.cell_contents
+                except ValueError:
+                    pass
+    return local_ns
 
 
 class _Mapping(dict):
@@ -107,14 +210,38 @@ class _Node:
 class _CodeNode(_Node):
     def __init__(self, fn: Callable[..., Any]) -> None:
         self._fn, self._inputs, self._name = fn, {}, fn.__name__
+        self._local_ns = _enclosing_locals(fn, _annotation_roots(fn))
+
+    def _resolve_marker(self, annotation: Any) -> _Ref | None:
+        marker = _context_marker(annotation)
+        if marker is not None or not isinstance(annotation, str):
+            return marker
+        path = _annotation_path(annotation)
+        if not path:
+            return None
+        root, *attrs = path
+        if root in self._local_ns:
+            value = self._local_ns[root]
+        else:
+            fn_globals = getattr(inspect.unwrap(self._fn), "__globals__", None)
+            if not fn_globals or root not in fn_globals:
+                return None
+            value = fn_globals[root]
+        for attr in attrs:
+            try:
+                value = getattr(value, attr)
+            except (AttributeError, ImportError):
+                return None
+        return _context_marker(value)
 
     def _sources(self):
         for name, param in inspect.signature(self._fn).parameters.items():
             # Parameters with defaults are options; Python fills them in.
             if param.default is not param.empty:
                 continue
-            if param.annotation in (Run, Thread, Trajectory, Example):
-                yield name, param.annotation._root
+            marker = self._resolve_marker(param.annotation)
+            if marker is not None:
+                yield name, marker._root
             elif name in _CONTEXT_NAMES:
                 yield name, name
             else:

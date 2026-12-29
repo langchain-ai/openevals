@@ -74,10 +74,7 @@ def _extract_code_from_markdown_code_blocks(text: str) -> Optional[str]:
     """
     import re
 
-    # Pattern to match code blocks with or without language specifier
-    # (?s) enables dot to match newlines
-    # (?:```(?:\w+)?\n(.*?)```) matches code blocks with optional language specifier
-    pattern = r"(?m)^(?<!`)\`\`\`(\w*)\n([\s\S]*?)^(?<!`)\`\`\`$"
+    pattern = r"^```(\w*)\r?\n([\s\S]*?)^```\r?$"
 
     # Find all code blocks
     matches = re.finditer(pattern, text, re.MULTILINE)

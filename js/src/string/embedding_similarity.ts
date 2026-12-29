@@ -19,6 +19,9 @@ const handleEmbeddingOutputs = (
     const dotProd = dotProduct(v1, v2);
     const magnitude1 = vectorMagnitude(v1);
     const magnitude2 = vectorMagnitude(v2);
+    if (magnitude1 === 0 || magnitude2 === 0) {
+      throw new Error("Cosine similarity requires non-zero embeddings.");
+    }
     return dotProd / (magnitude1 * magnitude2);
   };
 

@@ -412,7 +412,7 @@ def _create_async_llm_as_judge_scorer(
         }
 
         if isinstance(prompt, Runnable):
-            formatted_prompt = prompt.invoke(filtered_prompt_params)
+            formatted_prompt = await prompt.ainvoke(filtered_prompt_params)
             messages = _normalize_to_openai_messages_list(formatted_prompt.messages)
             if isinstance(prompt, StructuredPrompt):
                 nonlocal schema

@@ -728,3 +728,28 @@ def test_error_no_rubric():
 def test_error_no_model():
     with pytest.raises(ValueError):
         create_json_match_evaluator(rubric={"a": "foo"})
+
+
+@pytest.mark.parametrize("mode", ["subset", "superset"])
+@pytest.mark.parametrize(
+    "required, candidates, expected",
+    [
+        ([{"a": 1}], [{"a": 1, "b": 2}, {"a": 1}], 1),
+        ([{"a": 1}, {"a": 1, "b": 2}], [{"a": 1, "b": 2}, {"a": 1}], 1),
+        ([{"a": [1], "id": 5}], [{"a": [1], "b": 2}, {"a": [1], "id": 6}], 1),
+        ([{"a": 1}, {"a": 1}], [{"a": 1}, {"a": 2}], 0.5),
+        ([{"a": 1}, {"a": 2}], [{"a": 1, "b": 2}, {"a": 1}], 0.25),
+    ],
+)
+def test_json_match_list_containment(mode, required, candidates, expected):
+    evaluator = create_json_match_evaluator(
+        list_match_mode=mode,
+        aggregator="average",
+        list_aggregator="average",
+        exclude_keys=["id"],
+    )
+    outputs, references = (
+        (required, candidates) if mode == "subset" else (candidates, required)
+    )
+    result = evaluator(outputs=outputs, reference_outputs=references)
+    assert result[0]["score"] == expected

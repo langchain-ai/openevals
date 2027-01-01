@@ -160,6 +160,8 @@ jobs:
           )
         env:
           LANGSMITH_TRACING: "true"
+          # PRs run the full suite without publishing experiments to shared datasets.
+          LANGSMITH_TEST_TRACKING: ${{ github.event_name != 'pull_request' }}
           LANGSMITH_ENDPOINT: ${{ secrets.LANGSMITH_ENDPOINT }}
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

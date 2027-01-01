@@ -4,7 +4,7 @@
   "packageManager": "yarn@3.5.1",
   "type": "module",
   "dependencies": {
-    "@e2b/cli": "^2.26.0"
+    "@e2b/cli": "^2.26.2"
   },
   "resolutions": {
     "glob": ">=14.0.2",

@@ -135,11 +135,17 @@ def _stringify_prompt_param(param: Any) -> Any:
         return json.dumps(_convert_to_openai_message(param))
     elif isinstance(param, dict):
         if "messages" in param and isinstance(param["messages"], list):
-            param["messages"] = [
-                _convert_to_openai_message(msg) if isinstance(msg, BaseMessage) else msg
-                for msg in param["messages"]
-            ]
-            return json.dumps(param)
+            return json.dumps(
+                {
+                    **param,
+                    "messages": [
+                        _convert_to_openai_message(msg)
+                        if isinstance(msg, BaseMessage)
+                        else msg
+                        for msg in param["messages"]
+                    ],
+                }
+            )
         else:
             return json.dumps(param)
     elif isinstance(param, list):

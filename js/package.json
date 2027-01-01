@@ -44,7 +44,7 @@
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "dotenv": "^18.0.10",
-    "dpdm": "^4.3.0",
+    "dpdm": "^5.0.0",
     "eslint": "^10.16.0",
     "eslint-config-airbnb-base": "^15.0.0",
     "eslint-config-prettier": "^10.1.9",
@@ -55,7 +55,7 @@
     "langchain": "^1.6.8",
     "openai": "^7.65.0",
     "prettier": "^3.10.1",
-    "typescript": "~5.9.3",
+    "typescript": "~7.1.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"

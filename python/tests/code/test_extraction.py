@@ -170,3 +170,8 @@ def search_tool(query: str):
 llm_with_tools = llm.bind_tools([search_tool])
 """
     )
+
+
+def test_extract_code_with_crlf_line_endings():
+    text = "Example:\r\n```python\r\nprint(1)\r\n```\r\nDone."
+    assert _extract_code_from_markdown_code_blocks(text) == "print(1)\r\n"

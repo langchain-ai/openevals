@@ -29,7 +29,17 @@ async function pullTestPrompt<T extends ChatPromptTemplate>(
   }
 
   const client = new Client();
-  await client.pushPrompt(name, { object: prompt });
+  try {
+    await client.pushPrompt(name, { object: prompt });
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      error.name !== "LangSmithConflictError" ||
+      !error.message.includes("prompt has not changed")
+    ) {
+      throw error;
+    }
+  }
   return hub.pull<T>(name, { client, skipCache: true });
 }
 

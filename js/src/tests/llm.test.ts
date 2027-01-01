@@ -1,5 +1,5 @@
 import * as ls from "langsmith/vitest";
-import { expect, expectTypeOf, beforeAll } from "vitest";
+import { expect, expectTypeOf } from "vitest";
 import { OpenAI } from "openai";
 import { ChatOpenAI } from "@langchain/openai";
 
@@ -15,44 +15,34 @@ import {
 } from "@langchain/core/prompts";
 import { Client } from "langsmith";
 
+async function pullTestPrompt<T extends ChatPromptTemplate>(
+  name: string,
+  prompt: T
+) {
+  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+    // Exercise Hub deserialization without writing to a shared workspace.
+    const client = new Client({
+      fetchImplementation: async () =>
+        Response.json({ commit_hash: "fixture", manifest: prompt }),
+    });
+    return hub.pull<T>(name, { client, skipCache: true });
+  }
+
+  const client = new Client();
+  await client.pushPrompt(name, { object: prompt });
+  return hub.pull<T>(name, { client, skipCache: true });
+}
+
 ls.describe("llm as judge", () => {
-  beforeAll(async () => {
-    // Setup required prompts in LangChain Hub before running tests
-    const client = new Client();
+  const equality1MessagePrompt = ChatPromptTemplate.fromMessages([
+    ["human", "Are these two equal? {inputs} {outputs}"],
+  ]);
 
-    // Create test-equality prompt
-    const testEqualityPrompt = ChatPromptTemplate.fromMessages([
-      ["system", "You are an expert LLM as judge."],
-      ["human", "Are these two equal? {inputs} {outputs}"],
-    ]);
-
-    try {
-      await client.pushPrompt("test-equality", { object: testEqualityPrompt });
-      console.log("Created test-equality prompt");
-    } catch (error) {
-      console.log(`test-equality prompt may already exist: ${error}`);
-    }
-
-    // Create equality-1-message prompt
-    const equality1MessagePrompt = ChatPromptTemplate.fromMessages([
-      ["human", "Are these two equal? {inputs} {outputs}"],
-    ]);
-
-    try {
-      await client.pushPrompt("equality-1-message", {
-        object: equality1MessagePrompt,
-      });
-      console.log("Created equality-1-message prompt");
-    } catch (error) {
-      console.log(`equality-1-message prompt may already exist: ${error}`);
-    }
-
-    // Create simple-equality-structured prompt
-    const structuredEqualityPrompt = new StructuredPrompt({
-      inputVariables: ["inputs", "outputs"],
-      promptMessages: [
-        HumanMessagePromptTemplate.fromTemplate(
-          `Are these equal?
+  const structuredEqualityPrompt = new StructuredPrompt({
+    inputVariables: ["inputs", "outputs"],
+    promptMessages: [
+      HumanMessagePromptTemplate.fromTemplate(
+        `Are these equal?
 
 <item1>
 {inputs}
@@ -61,38 +51,26 @@ ls.describe("llm as judge", () => {
 <item2>
 {outputs}
 </item2>`
-        ),
-      ],
-      schema: {
-        title: "score",
-        description: "Get a score",
-        type: "object",
-        properties: {
-          equality: {
-            type: "boolean",
-            description: "Whether the two items are equal",
-          },
-          justification: {
-            type: "string",
-            description: "Justification for your decision above",
-          },
+      ),
+    ],
+    schema: {
+      title: "score",
+      description: "Get a score",
+      type: "object",
+      properties: {
+        equality: {
+          type: "boolean",
+          description: "Whether the two items are equal",
         },
-        required: ["equality", "justification"],
-        strict: true,
-        additionalProperties: false,
+        justification: {
+          type: "string",
+          description: "Justification for your decision above",
+        },
       },
-    });
-
-    try {
-      await client.pushPrompt("simple-equality-structured", {
-        object: structuredEqualityPrompt,
-      });
-      console.log("Created simple-equality-structured prompt");
-    } catch (error) {
-      console.log(
-        `simple-equality-structured prompt may already exist: ${error}`
-      );
-    }
+      required: ["equality", "justification"],
+      strict: true,
+      additionalProperties: false,
+    },
   });
 
   ls.test(
@@ -104,7 +82,10 @@ ls.describe("llm as judge", () => {
       const outputs = { a: 1, b: 2 };
       const client = new OpenAI();
       const evaluator = createLLMAsJudge({
-        prompt: await hub.pull("equality-1-message"),
+        prompt: await pullTestPrompt(
+          "equality-1-message",
+          equality1MessagePrompt
+        ),
         judge: client,
         model: "openai:gpt-6-luna",
       });
@@ -125,7 +106,10 @@ ls.describe("llm as judge", () => {
     async ({ inputs }) => {
       const outputs = { a: 1, b: 2 };
       const evaluator = createLLMAsJudge({
-        prompt: await hub.pull("simple-equality-structured"),
+        prompt: await pullTestPrompt(
+          "simple-equality-structured",
+          structuredEqualityPrompt
+        ),
         model: "openai:gpt-6-luna",
       });
       const result = await evaluator({ inputs, outputs });

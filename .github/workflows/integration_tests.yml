@@ -159,7 +159,7 @@ jobs:
             (github.event_name == 'workflow_dispatch')
           )
         env:
-          LANGSMITH_TRACING: "true"
+          LANGSMITH_TRACING: ${{ github.event_name != 'pull_request' }}
           LANGSMITH_ENDPOINT: ${{ secrets.LANGSMITH_ENDPOINT }}
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

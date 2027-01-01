@@ -164,14 +164,14 @@
   },
   "resolutions": {
     "axios": ">=1.22.0",
-    "brace-expansion": ">=5.0.12",
+    "brace-expansion": ">=5.1.6",
     "esbuild": ">=0.25.0",
     "form-data": ">=4.0.4",
     "glob": ">=14.0.2",
     "js-yaml": ">=5.2.2",
     "langsmith": ">=0.14.0",
     "lodash": ">=4.18.1",
-    "minimatch": ">=11.0.10",
+    "minimatch": ">=11.0.25",
     "picomatch": ">=4.0.4",
     "tar": ">=8.1.9"
   }

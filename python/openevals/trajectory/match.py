@@ -1,5 +1,8 @@
 from typing import Literal, Optional, Union
 
+from openevals.trajectory.ordered_superset import (
+    _scorer as trajectory_ordered_superset_scorer,
+)
 from openevals.trajectory.strict import _scorer as trajectory_strict_scorer
 from openevals.trajectory.unordered import _scorer as trajectory_unordered_scorer
 from openevals.trajectory.subset import _scorer as trajectory_subset_scorer
@@ -18,7 +21,9 @@ from openevals.trajectory.utils import _normalize_to_openai_messages_list
 from langchain_core.messages import BaseMessage
 
 
-TrajectoryMatchMode = Literal["strict", "unordered", "subset", "superset"]
+TrajectoryMatchMode = Literal[
+    "strict", "unordered", "subset", "superset", "ordered_superset"
+]
 
 
 def create_trajectory_match_evaluator(
@@ -35,6 +40,7 @@ def create_trajectory_match_evaluator(
             - "unordered": Allows matching in any order
             - "subset": Accepts if output trajectory is a subset of reference
             - "superset": Accepts if output trajectory is a superset of reference
+            - "ordered_superset": Matches reference tool-call messages in order, allowing extra messages
         tool_args_match_mode (ToolArgsMatchMode): Mode for matching tool arguments ("exact" by default, can be "ignore")
         tool_args_match_overrides (Optional[ToolArgsMatchOverrides]): Dict containing custom overrides for
             tool argument matching. Each key should be a tool name, and each value should be either a
@@ -72,9 +78,11 @@ def create_trajectory_match_evaluator(
         scorer = trajectory_subset_scorer
     elif trajectory_match_mode == "superset":
         scorer = trajectory_superset_scorer
+    elif trajectory_match_mode == "ordered_superset":
+        scorer = trajectory_ordered_superset_scorer
     else:
         raise ValueError(
-            f"Invalid trajectory match type: `{trajectory_match_mode}`. Must be one of `strict`, `unordered`, `subset`, or `superset`."
+            f"Invalid trajectory match type: `{trajectory_match_mode}`. Must be one of `strict`, `unordered`, `subset`, `superset`, or `ordered_superset`."
         )
 
     if tool_args_match_mode not in ["exact", "ignore", "subset", "superset"]:
@@ -118,6 +126,7 @@ def create_async_trajectory_match_evaluator(
             - "unordered": Allows matching in any order
             - "subset": Accepts if output trajectory is a subset of reference
             - "superset": Accepts if output trajectory is a superset of reference
+            - "ordered_superset": Matches reference tool-call messages in order, allowing extra messages
         tool_args_match_mode (ToolArgsMatchMode): Mode for matching tool arguments ("exact" by default, can be "ignore")
         tool_args_match_overrides (Optional[ToolArgsMatchOverrides]): Dict containing custom overrides for
             tool argument matching. Each key should be a tool name, and each value should be either a
@@ -155,9 +164,11 @@ def create_async_trajectory_match_evaluator(
         scorer = trajectory_subset_scorer
     elif trajectory_match_mode == "superset":
         scorer = trajectory_superset_scorer
+    elif trajectory_match_mode == "ordered_superset":
+        scorer = trajectory_ordered_superset_scorer
     else:
         raise ValueError(
-            f"Invalid trajectory match type: `{trajectory_match_mode}`. Must be one of `strict`, `unordered`, `subset`, or `superset`."
+            f"Invalid trajectory match type: `{trajectory_match_mode}`. Must be one of `strict`, `unordered`, `subset`, `superset`, or `ordered_superset`."
         )
 
     if tool_args_match_mode not in ["exact", "ignore", "subset", "superset"]:

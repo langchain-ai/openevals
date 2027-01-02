@@ -1,4 +1,7 @@
-from openevals.json import create_json_match_evaluator
+from openevals.json import (
+    create_json_match_evaluator,
+    create_async_json_match_evaluator,
+)
 from langsmith import testing as t
 from langsmith import Client
 import pytest
@@ -728,3 +731,34 @@ def test_error_no_rubric():
 def test_error_no_model():
     with pytest.raises(ValueError):
         create_json_match_evaluator(rubric={"a": "foo"})
+
+
+@pytest.mark.parametrize(
+    "actual, expected, score",
+    [
+        (1, True, 0),
+        (False, 0, 0),
+        ({"items": [True]}, {"items": [1]}, 0),
+        (True, True, 1),
+        (1, 1.0, 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_json_boolean_equality(actual, expected, score):
+    kwargs = {"outputs": {"a": actual}, "reference_outputs": {"a": expected}}
+    sync = create_json_match_evaluator(aggregator="all")
+    async_eval = create_async_json_match_evaluator(aggregator="all")
+    assert sync(**kwargs)[0]["score"] == score
+    assert (await async_eval(**kwargs))[0]["score"] == score
+
+
+@pytest.mark.parametrize("mode", ["same_elements", "superset", "subset"])
+def test_json_boolean_list_pairing(mode):
+    evaluate = create_json_match_evaluator(
+        aggregator="all", list_aggregator="all", list_match_mode=mode
+    )
+    result = evaluate(
+        outputs=[{"a": True}, {"a": 1}],
+        reference_outputs=[{"a": 1}, {"a": True}],
+    )
+    assert result[0]["score"] == 1

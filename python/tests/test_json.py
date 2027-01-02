@@ -1,7 +1,15 @@
-from openevals.json import create_json_match_evaluator
+from openevals.json import create_json_match_evaluator, create_async_json_match_evaluator
 from langsmith import testing as t
 from langsmith import Client
 import pytest
+
+
+@pytest.mark.parametrize(
+    "factory", [create_json_match_evaluator, create_async_json_match_evaluator]
+)
+def test_reject_unknown_list_match_mode(factory):
+    with pytest.raises(ValueError, match="list_match_mode"):
+        factory(list_match_mode="same_element")
 
 
 @pytest.mark.langsmith

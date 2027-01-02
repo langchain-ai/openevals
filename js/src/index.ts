@@ -6,6 +6,7 @@ export {
   createLLMAsJudge,
   type LLMAsJudgeStructuredOutputOptions,
 } from "./llm.js";
+export { createPairwiseLLMAsJudge } from "./pairwise.js";
 export { createCodeLLMAsJudge, type CodeLLMAsJudgeConfig } from "./code/llm.js";
 
 // Simulators

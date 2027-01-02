@@ -23,6 +23,8 @@ def _handle_embedding_outputs(
         dot_prod = dot_product(v1, v2)
         magnitude1 = vector_magnitude(v1)
         magnitude2 = vector_magnitude(v2)
+        if magnitude1 == 0 or magnitude2 == 0:
+            raise ValueError("Cosine similarity requires non-zero embeddings.")
         return dot_prod / (magnitude1 * magnitude2)
 
     # Calculate similarity based on chosen algorithm

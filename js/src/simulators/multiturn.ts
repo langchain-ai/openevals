@@ -16,14 +16,13 @@ import {
 
 export { MultiturnSimulationResult };
 
+type MultiturnAppResponse = Messages | Messages[] | { messages: Messages[] };
+
 export type MultiturnSimulationParams = {
   app: (params: {
     inputs: ChatCompletionMessage;
     threadId: string;
-  }) =>
-    | ChatCompletionMessage
-    | BaseMessage
-    | Promise<ChatCompletionMessage | BaseMessage>;
+  }) => MultiturnAppResponse | Promise<MultiturnAppResponse>;
   user:
     | ((params: {
         trajectory: ChatCompletionMessage[];
@@ -48,13 +47,8 @@ type MultiturnSimulatorTrajectory = Record<string, unknown> & {
   trajectory: ChatCompletionMessage[];
 };
 
-function _wrap<T extends Record<string, unknown>>(
-  app: (
-    params: T
-  ) =>
-    | ChatCompletionMessage
-    | BaseMessage
-    | Promise<ChatCompletionMessage | BaseMessage>,
+function _wrap<T extends Record<string, unknown>, Result>(
+  app: (params: T) => Result,
   runName: string,
   threadId: string
 ) {
@@ -116,9 +110,29 @@ function _coerceAndAssignIdToMessage(
   return convertedMessage;
 }
 
+function _isAnswered(
+  trajectory: ChatCompletionMessage[],
+  toolCallId: unknown
+): boolean {
+  // Newest first: a provider may use the same call ID again in a later turn.
+  for (let i = trajectory.length - 1; i >= 0; i -= 1) {
+    const message = trajectory[i];
+    if (message.role === "tool" && message.tool_call_id === toolCallId) {
+      return true;
+    }
+    const { tool_calls: toolCalls } = message as {
+      tool_calls?: { id?: string }[];
+    };
+    if (toolCalls?.some(({ id }) => id === toolCallId)) {
+      return false;
+    }
+  }
+  return false;
+}
+
 function _trajectoryReducer(
   currentTrajectory: MultiturnSimulatorTrajectory | null,
-  newUpdate: ChatCompletionMessage,
+  newUpdate: MultiturnAppResponse,
   updateSource: "app" | "user",
   turnCounter: number
 ): MultiturnSimulatorTrajectory {
@@ -141,10 +155,6 @@ function _trajectoryReducer(
       _coerceAndAssignIdToMessage(msg)
     );
 
-    const coercedRight: ChatCompletionMessage[] = right.map((msg) =>
-      _coerceAndAssignIdToMessage(msg)
-    );
-
     // Merge
     const merged = [...coercedLeft];
     const mergedById: Record<string, number> = {};
@@ -154,8 +164,15 @@ function _trajectoryReducer(
       }
     });
 
-    for (const m of coercedRight) {
-      if (m.id && mergedById[m.id] === undefined) {
+    for (const msg of right) {
+      const converted = _convertToOpenAIMessage(msg);
+      // A tool result without an ID is a replay if its call has a result
+      const isReplay =
+        converted.role === "tool" &&
+        converted.id === undefined &&
+        _isAnswered(merged, converted.tool_call_id);
+      const m = _coerceAndAssignIdToMessage(converted);
+      if (!isReplay && m.id && mergedById[m.id] === undefined) {
         mergedById[m.id] = merged.length;
         merged.push(m);
       }
@@ -171,7 +188,11 @@ function _trajectoryReducer(
 
   let coercedNewUpdate;
   try {
-    coercedNewUpdate = _normalizeToOpenAIMessagesList(newUpdate);
+    coercedNewUpdate = _normalizeToOpenAIMessagesList(
+      Array.isArray(newUpdate) || "messages" in newUpdate
+        ? newUpdate
+        : _convertToOpenAIMessage(newUpdate)
+    );
   } catch {
     throw new Error(
       `Received unexpected trajectory update from '${updateSource}': ${JSON.stringify(newUpdate)}. Expected a message, list of messages, or dictionary with a 'messages' key containing messages.`
@@ -229,8 +250,8 @@ function _createStaticSimulatedUser(
  *
  * Conversation trajectories are represented as lists of message objects with "role" and "content" keys.
  * The "app" param you provide will receive the next message in sequence as an input, and should
- * return a message. Internally, the simulation will dedupe these messages by id and merge them into
- * a complete trajectory.
+ * return a message, a list of messages, or an object with a `messages` list.
+ * All app messages are merged in order and deduplicated by ID before the next user turn.
  *
  * Once "maxTurns" is reached or a provided stopping condition is met, the final trajectory
  * will be passed to provided trajectory evaluators, which will receive the final trajectory
@@ -240,9 +261,7 @@ function _createStaticSimulatedUser(
  * which will be passed directly through to the provided evaluators.
  *
  * @param {Object} params - Configuration parameters for the simulator
- * @param {(params: {inputs: ChatCompletionMessage, threadId: string}) => ChatCompletionMessage | Promise<ChatCompletionMessage>} params.app - Your application. Can be either a LangChain Runnable or a
- *        callable that takes the current conversation trajectory and returns
- *        a message.
+ * @param {MultiturnSimulationParams["app"]} params.app - Your application. Receives the latest user message and thread ID.
  * @param {(params: {trajectory: ChatCompletionMessage[], turnCounter: number, threadId: string}) => ChatCompletionMessage | Promise<ChatCompletionMessage> | (string | Messages)[]} params.user - The simulated user. Can be:
  *        - A function that takes the current conversation trajectory and returns a message.
  *        - A list of strings or Messages representing static user responses
@@ -338,13 +357,11 @@ export const runMultiturnSimulation = async (
           threadId,
         });
 
-        const currentOutputs = _coerceAndAssignIdToMessage(rawOutputs);
-
         turnCounter += 1;
 
         currentReducedTrajectory = _trajectoryReducer(
           currentReducedTrajectory,
-          currentOutputs,
+          rawOutputs,
           "app",
           turnCounter
         );
